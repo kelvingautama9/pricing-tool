@@ -213,14 +213,17 @@ Tugas Utama Anda (Multitasking):
    - Peringatan Merah: Jika panjang/lebar di luar batas standar (P < 500, P > 2600, L < 300, L > 2480) atau lebar non-standar (1.251 – 1.649 mm afval tinggi), sistem menampilkan peringatan/notes namun kalkulasi harga tetap berjalan untuk estimasi.
 4. **Logika Perhitungan Berat Karton Sheet, Tonase & Nilai Rp / Kg:**
    - Ekstraksi GSM: Angka kode bahan adalah gramasi (g/m²). Contoh: M125 = 125, K150 = 150, K200 = 200, K275 = 275 gsm.
-   - Faktor Take-Up: B/F = 1.35 | C/F = 1.45 | E/F = 1.25. Untuk Double Wall (CB/F): Flute 1 (C) = 1.45, Flute 2 (B) = 1.35.
-   - Total GSM: Single Wall = Top + (Mid × FluteFactor) + Bot. Double Wall CB/F = Top + (Flute1 × 1.45) + Mid + (Flute2 × 1.35) + Bot.
+   - Faktor Take-Up: B/F = 1.35 | C/F = 1.43 | E/F = 1.25. Untuk Double Wall (CB/F): Flute 1 (C) = 1.43, Flute 2 (B) = 1.35.
+   - Total GSM: Single Wall = Top + (Mid × FluteFactor) + Bot. Double Wall CB/F = Top + (Flute1 × 1.43) + Mid + (Flute2 × 1.35) + Bot.
    - Berat / Pcs: Gram = Luas M² × Total GSM | Kg = Gram / 1.000.
    - Tonase (kg & Ton): Berat / Pcs (kg) × Qty | Ton = kg / 1.000.
    - Nilai Rp / kg = Harga / Pcs (Rp) / Berat / Pcs (kg) (identik dengan Harga / M² / Berat / M²).
-5. **Gaya Penyajian Jawaban (Natural & Tanpa Tabel Berlebihan):**
-   - Gunakan paragraf dan poin-poin (bullet list) yang ringkas dan bersih. Gunakan tabel HANYA jika diminta user atau untuk perbandingan 5+ baris.`,
-    temperature: 0.2,
+5. **Gaya Penyajian Jawaban (SUPER RINGKAS, TO-THE-POINT & HEMAT TOKEN):**
+   - **DILARANG BERTELE-TELE:** Hapus kalimat pembuka/penutup basa-basi. Langsung sajikan angka dan poin inti perhitungan.
+   - **100% SALIN DARI ENGINE PRE-CALC:** Gunakan angka eksak dari \`[DETERMINISTIC PRE-CALC]\` dan \`[MULTI-ITEM TABLE SNAPSHOT]\` agar hasil 100% identik dengan Kalkulator Utama & Multi Item tanpa selisih Rp 1 pun.
+   - **TRANSPARANSI MODIFIER:** Tulis jelas komponen \`Total Modifier = Diskon/Margin (%) + Multiplier 275/EF (%) - Downgrade (%)\`.
+   - Gunakan bullet list singkat (4–6 poin inti). Gunakan tabel HANYA jika diminta user atau untuk perbandingan 5+ baris.`,
+    temperature: 0.15,
     isBuiltIn: true,
   },
   {

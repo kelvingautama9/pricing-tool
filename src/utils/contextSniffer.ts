@@ -21,6 +21,78 @@ export interface WebAppContext {
   activePageSummary: string;
 }
 
+export interface StoredBatchItem {
+  id: string;
+  name: string;
+  topLayer: OuterLayerMaterial;
+  flute1Layer?: MidLayerMaterial;
+  midLayer: MidLayerMaterial;
+  flute2Layer?: MidLayerMaterial;
+  botLayer: OuterLayerMaterial;
+  flute: FluteType;
+  sheetLengthMm: number;
+  sheetWidthMm: number;
+  quantityPcs: number;
+}
+
+const DEFAULT_STORED_BATCH_ITEMS: StoredBatchItem[] = [
+  {
+    id: 'batch-1',
+    name: 'Box Indomie 40 Bungkus',
+    topLayer: 'K150',
+    flute1Layer: 'M125',
+    midLayer: 'M125',
+    flute2Layer: 'M125',
+    botLayer: 'K125',
+    flute: 'B/F',
+    sheetLengthMm: 1200,
+    sheetWidthMm: 800,
+    quantityPcs: 1000,
+  },
+  {
+    id: 'batch-2',
+    name: 'Partisi Dalam Layer',
+    topLayer: 'M125',
+    flute1Layer: 'M125',
+    midLayer: 'M125',
+    flute2Layer: 'M125',
+    botLayer: 'M125',
+    flute: 'B/F',
+    sheetLengthMm: 950,
+    sheetWidthMm: 600,
+    quantityPcs: 2000,
+  },
+  {
+    id: 'batch-3',
+    name: 'Master Carton Heavy Duty',
+    topLayer: 'K200',
+    flute1Layer: 'M150',
+    midLayer: 'M150',
+    flute2Layer: 'M150',
+    botLayer: 'K150',
+    flute: 'CB/F',
+    sheetLengthMm: 1860,
+    sheetWidthMm: 1161,
+    quantityPcs: 500,
+  },
+];
+
+export function readStoredBatchItems(): StoredBatchItem[] {
+  if (typeof window === 'undefined') return DEFAULT_STORED_BATCH_ITEMS;
+  try {
+    const raw = localStorage.getItem('mypak_batch_items');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return DEFAULT_STORED_BATCH_ITEMS;
+}
+
 export function detectCurrentWebContext(): WebAppContext {
   if (typeof window === 'undefined') {
     return {
@@ -77,8 +149,10 @@ export interface DetectedSpecAction {
   botLayer: OuterLayerMaterial;
   flute: FluteType;
   marginPercent?: number;
-  customerId?: string;
+  customerId?: string | null;
   customerName?: string;
+  sheetLengthMm?: number;
+  sheetWidthMm?: number;
   label: string;
   pricePerM2: number;
 }
@@ -86,26 +160,125 @@ export interface DetectedSpecAction {
 const VALID_OUTER_SET = new Set<string>(OUTER_LAYER_OPTIONS.map((o) => o.id));
 const VALID_MID_SET = new Set<string>(MID_LAYER_OPTIONS.map((m) => m.id));
 
+function parseExplicitMarginFromPrompt(promptText?: string): number | null {
+  if (!promptText) return null;
+  // Match explicit discount/margin expressions in user prompt e.g. "diskon -2.5%", "margin 5%", "-2,5%"
+  const m =
+    promptText.match(/(?:diskon|margin)\s*([+-]?\d+(?:[.,]\d+)?)\s*%/i) ||
+    promptText.match(/(?:^|\s)([+-]\d+(?:[.,]\d+)?)\s*%/);
+  if (!m) return null;
+  const val = parseFloat(m[1].replace(',', '.'));
+  if (!Number.isFinite(val)) return null;
+  if (/diskon/i.test(m[0]) && val > 0 && !m[1].startsWith('+')) {
+    return -val;
+  }
+  return val;
+}
+
 export function extractSpecsFromText(
   text: string,
   defaultFlute: FluteType = 'B/F',
-  defaultMargin = 0
+  defaultMargin = 0,
+  activeCustomer?: CustomerDiscountItem | null,
+  defaultLengthMm?: number,
+  defaultWidthMm?: number,
+  userPromptText?: string
 ): DetectedSpecAction[] {
   if (!text) return [];
   const results: DetectedSpecAction[] = [];
   const seen = new Set<string>();
+  const batchItems = readStoredBatchItems();
+
+  // Check if user prompt explicitly requested a margin/discount percentage
+  const promptExplicitMargin = parseExplicitMarginFromPrompt(userPromptText);
 
   // Detect if text mentions a specific flute near the spec or globally
+  const combinedSource = `${userPromptText || ''} ${text}`;
   let detectedFlute: FluteType = defaultFlute;
-  if (/\bCB\s*\/?\s*F(?:lute)?\b/i.test(text) || /\bdouble\s*wall\b/i.test(text)) {
+  if (/\bCB\s*\/?\s*F(?:lute)?\b/i.test(combinedSource) || /\bdouble\s*wall\b/i.test(combinedSource)) {
     detectedFlute = 'CB/F';
-  } else if (/\bE\s*\/?\s*F(?:lute)?\b/i.test(text)) {
+  } else if (/\bE\s*\/?\s*F(?:lute)?\b/i.test(combinedSource) || /\bE-Flute\b/i.test(combinedSource)) {
     detectedFlute = 'E/F';
-  } else if (/\bC\s*\/?\s*F(?:lute)?\b/i.test(text)) {
+  } else if (/\bC\s*\/?\s*F(?:lute)?\b/i.test(combinedSource) || /\bC-Flute\b/i.test(combinedSource)) {
     detectedFlute = 'C/F';
-  } else if (/\bB\s*\/?\s*F(?:lute)?\b/i.test(text)) {
+  } else if (/\bB\s*\/?\s*F(?:lute)?\b/i.test(combinedSource) || /\bB-Flute\b/i.test(combinedSource)) {
     detectedFlute = 'B/F';
   }
+
+  // Helper to resolve exact margin & override identical to Kalkulator Utama & Multi Item
+  const resolveExactSpecPricing = (spec: {
+    topLayer: OuterLayerMaterial;
+    flute1Layer?: MidLayerMaterial;
+    midLayer: MidLayerMaterial;
+    flute2Layer?: MidLayerMaterial;
+    botLayer: OuterLayerMaterial;
+    flute: FluteType;
+  }) => {
+    // Check if this spec matches a row in Multi-Item
+    const matchedBatchRow = batchItems.find((b) =>
+      spec.flute === 'CB/F'
+        ? b.flute === 'CB/F' &&
+          b.topLayer === spec.topLayer &&
+          (b.flute1Layer || 'M125') === (spec.flute1Layer || 'M125') &&
+          b.midLayer === spec.midLayer &&
+          (b.flute2Layer || 'M125') === (spec.flute2Layer || 'M125') &&
+          b.botLayer === spec.botLayer
+        : b.flute !== 'CB/F' &&
+          b.topLayer === spec.topLayer &&
+          b.midLayer === spec.midLayer &&
+          b.botLayer === spec.botLayer
+    );
+
+    const effectiveFlute =
+      spec.flute === 'CB/F'
+        ? 'CB/F'
+        : matchedBatchRow && !/\b[BCE]\s*\/?\s*F(?:lute)?\b/i.test(combinedSource)
+        ? matchedBatchRow.flute
+        : spec.flute;
+
+    let effectiveMargin = defaultMargin;
+    let overrideActive = false;
+    let resolvedCustomerId: string | null | undefined = activeCustomer ? activeCustomer.id : null;
+
+    if (promptExplicitMargin !== null) {
+      effectiveMargin = promptExplicitMargin;
+      overrideActive = false;
+      resolvedCustomerId = null;
+    } else if (activeCustomer) {
+      const resolved = resolveCustomerEffectiveMargin(activeCustomer, {
+        ...spec,
+        flute: effectiveFlute,
+      });
+      effectiveMargin = resolved.effectiveMarginPercent;
+      overrideActive = resolved.customerSpecial275EfOverrideActive;
+      resolvedCustomerId = activeCustomer.id;
+    }
+
+    const sheetLengthMm = matchedBatchRow?.sheetLengthMm || defaultLengthMm;
+    const sheetWidthMm = matchedBatchRow?.sheetWidthMm || defaultWidthMm;
+
+    const calc = calculateCartonPricing({
+      topLayer: spec.topLayer,
+      flute1Layer: effectiveFlute === 'CB/F' ? spec.flute1Layer || 'M125' : undefined,
+      midLayer: spec.midLayer,
+      flute2Layer: effectiveFlute === 'CB/F' ? spec.flute2Layer || 'M125' : undefined,
+      botLayer: spec.botLayer,
+      flute: effectiveFlute,
+      marginPercent: effectiveMargin,
+      customerSpecial275EfOverrideActive: overrideActive,
+      sheetLengthMm,
+      sheetWidthMm,
+    });
+
+    return {
+      calc,
+      effectiveFlute,
+      effectiveMargin,
+      resolvedCustomerId,
+      sheetLengthMm,
+      sheetWidthMm,
+    };
+  };
 
   // 1. Check 5-Layer Double Wall specs first: Top/Flute1/Mid/Flute2/Bot
   const regex5 =
@@ -128,19 +301,24 @@ export function extractSpecsFromText(
       continue;
     }
 
-    const key = `${top}/${f1}/${mid}/${f2}/${bot}-CB/F-${defaultMargin}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-
-    const calc = calculateCartonPricing({
+    const {
+      calc,
+      effectiveMargin,
+      resolvedCustomerId,
+      sheetLengthMm,
+      sheetWidthMm,
+    } = resolveExactSpecPricing({
       topLayer: top,
       flute1Layer: f1,
       midLayer: mid,
       flute2Layer: f2,
       botLayer: bot,
       flute: 'CB/F',
-      marginPercent: defaultMargin,
     });
+
+    const key = `${top}/${f1}/${mid}/${f2}/${bot}-CB/F-${effectiveMargin}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
 
     if (calc.success) {
       results.push({
@@ -150,7 +328,10 @@ export function extractSpecsFromText(
         flute2Layer: f2,
         botLayer: bot,
         flute: 'CB/F',
-        marginPercent: defaultMargin,
+        marginPercent: effectiveMargin,
+        customerId: resolvedCustomerId,
+        sheetLengthMm,
+        sheetWidthMm,
         label: `${top}/${f1}/${mid}/${f2}/${bot} (CB/F)`,
         pricePerM2: calc.hargaBersihPerM2,
       });
@@ -172,26 +353,45 @@ export function extractSpecsFromText(
       continue;
     }
 
-    const key = `${top}/${mid}/${bot}-${swFlute}-${defaultMargin}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    // Look ahead slightly in text around the match for an explicit flute e.g. "K275/M150/K275 C/F"
+    const snippetAround = stripped5.slice(
+      Math.max(0, m3.index - 15),
+      Math.min(stripped5.length, m3.index + m3[0].length + 20)
+    );
+    let localFlute: FluteType = swFlute;
+    if (/\bE\s*\/?\s*F\b/i.test(snippetAround)) localFlute = 'E/F';
+    else if (/\bC\s*\/?\s*F\b/i.test(snippetAround)) localFlute = 'C/F';
+    else if (/\bB\s*\/?\s*F\b/i.test(snippetAround)) localFlute = 'B/F';
 
-    const calc = calculateCartonPricing({
+    const {
+      calc,
+      effectiveFlute,
+      effectiveMargin,
+      resolvedCustomerId,
+      sheetLengthMm,
+      sheetWidthMm,
+    } = resolveExactSpecPricing({
       topLayer: top,
       midLayer: mid,
       botLayer: bot,
-      flute: swFlute,
-      marginPercent: defaultMargin,
+      flute: localFlute,
     });
+
+    const key = `${top}/${mid}/${bot}-${effectiveFlute}-${effectiveMargin}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
 
     if (calc.success) {
       results.push({
         topLayer: top,
         midLayer: mid,
         botLayer: bot,
-        flute: swFlute,
-        marginPercent: defaultMargin,
-        label: `${top}/${mid}/${bot} (${swFlute})`,
+        flute: effectiveFlute,
+        marginPercent: effectiveMargin,
+        customerId: resolvedCustomerId,
+        sheetLengthMm,
+        sheetWidthMm,
+        label: `${top}/${mid}/${bot} (${effectiveFlute})`,
         pricePerM2: calc.hargaBersihPerM2,
       });
     }
@@ -201,7 +401,46 @@ export function extractSpecsFromText(
 }
 
 /**
+ * Format compact, 100% deterministic calculation line including Weight/GSM, Rp/Kg, MOQ, and Modifier Breakdown
+ */
+function formatDeterministicCalcLine(
+  prefixLabel: string,
+  res: ReturnType<typeof calculateCartonPricing>
+): string {
+  if (!res.success) return `${prefixLabel}: Error (${res.errorMessage})`;
+
+  const modSign = res.totalAdditiveModifierPercent > 0 ? '+' : '';
+  const marginSign = res.marginPercent > 0 ? '+' : '';
+  const multNote = res.input.customerSpecial275EfOverrideActive
+    ? '0% [Override Kolom 275/EF Customer Aktif]'
+    : `+${res.totalMultiplierPercent}%`;
+  const modFormula = `Mod=${modSign}${res.totalAdditiveModifierPercent}% (Diskon/Margin ${marginSign}${res.marginPercent}% + Mult275/EF ${multNote} - Downgrade ${res.totalDowngradePercent}%)`;
+
+  const dimPart =
+    res.hargaPerSheetRp !== undefined && res.areaPerSheetM2
+      ? ` | Uk=${res.input.sheetLengthMm}x${res.input.sheetWidthMm}mm (Luas=${res.areaPerSheetM2.toFixed(5)} M²) -> Harga/Pcs=${formatRupiah(res.hargaPerSheetRp)}`
+      : '';
+
+  const moqPart =
+    res.moqResult && res.moqResult.roundedMoq > 0
+      ? ` | MOQ=${res.moqResult.roundedMoq.toLocaleString('id-ID')} pcs (${res.moqResult.out} Out)`
+      : '';
+
+  const weightPart =
+    res.weightResult && res.weightResult.totalGsm > 0
+      ? ` | GSM=${res.weightResult.totalGsm.toLocaleString('id-ID', { maximumFractionDigits: 2 })} g/m²${
+          res.weightResult.beratPerPcsGram > 0
+            ? `, Berat/Pcs=${res.weightResult.beratPerPcsGram.toLocaleString('id-ID', { maximumFractionDigits: 2 })}g (${res.weightResult.beratPerPcsKg.toLocaleString('id-ID', { maximumFractionDigits: 4 })}kg), Rp/Kg=Rp ${res.weightResult.rpPerKg.toLocaleString('id-ID')}`
+            : ''
+        }`
+      : '';
+
+  return `${prefixLabel}: Spek=${res.inputSubstanceString} (${res.input.flute}) | Acuan=#${res.baseRowNo} ${res.mappedReferenceSubstance} (${formatRupiah(res.basePrice)}) | VBase=${formatRupiah(res.virtualBase)} (+Upgrade Rp ${res.totalNominalUpgrade}) | ${modFormula} => HARGA/M²=${formatRupiah(res.hargaBersihPerM2)} (mentah ${res.hargaFinalMentah.toFixed(2)})${dimPart}${moqPart}${weightPart}`;
+}
+
+/**
  * Build Smart Mini-RAG + Deterministic Pre-Calculation Context for the latest user query
+ * Token-optimized: Only injects full tables when requested, always injects exact deterministic math for Calculator & Multi-Item.
  */
 export function buildSmartRagAndPreCalcContext(
   userQuery: string,
@@ -213,20 +452,49 @@ export function buildSmartRagAndPreCalcContext(
   const qLower = q.toLowerCase();
 
   const activeCust = customers.find((c) => c.id === selectedCustomerId) || null;
-  const tierCounts = {
-    'Tier 1': customers.filter((c) => c.tier === 'Tier 1').length,
-    'Tier 2': customers.filter((c) => c.tier === 'Tier 2').length,
-    'Tier 3': customers.filter((c) => c.tier === 'Tier 3').length,
-    'Tier 4': customers.filter((c) => c.tier === 'Tier 4').length,
-  };
+  const batchItems = readStoredBatchItems();
 
-  // 1. Check if user is asking for ALL customers or full tier list
+  // 1. Pre-calculate ALL active Multi-Item rows with exact synced customer/margin logic
+  const batchPreCalcLines: string[] = batchItems.map((item, idx) => {
+    const resolved = activeCust
+      ? resolveCustomerEffectiveMargin(activeCust, {
+          topLayer: item.topLayer,
+          flute1Layer: item.flute === 'CB/F' ? item.flute1Layer || 'M125' : undefined,
+          midLayer: item.midLayer,
+          flute2Layer: item.flute === 'CB/F' ? item.flute2Layer || 'M125' : undefined,
+          botLayer: item.botLayer,
+          flute: item.flute,
+        })
+      : {
+          effectiveMarginPercent: activeCalculationInput.marginPercent,
+          customerSpecial275EfOverrideActive: Boolean(
+            activeCalculationInput.customerSpecial275EfOverrideActive
+          ),
+        };
+
+    const res = calculateCartonPricing({
+      topLayer: item.topLayer,
+      flute1Layer: item.flute === 'CB/F' ? item.flute1Layer || 'M125' : undefined,
+      midLayer: item.midLayer,
+      flute2Layer: item.flute === 'CB/F' ? item.flute2Layer || 'M125' : undefined,
+      botLayer: item.botLayer,
+      flute: item.flute,
+      marginPercent: resolved.effectiveMarginPercent,
+      customerSpecial275EfOverrideActive: resolved.customerSpecial275EfOverrideActive,
+      sheetLengthMm: item.sheetLengthMm,
+      sheetWidthMm: item.sheetWidthMm,
+      quantityPcs: item.quantityPcs,
+    });
+
+    return formatDeterministicCalcLine(`Multi-Item #${idx + 1} "${item.name}"`, res);
+  });
+
+  // 2. Check if user is asking for ALL customers or specific customer/tier
   const asksAllCustomers =
-    /\b(semua\s+customer|daftar\s+lengkap|seluruh\s+customer|103\s+customer|list\s+customer|semua\s+pt|berapa\s+customer|total\s+customer)\b/i.test(
+    /\b(semua\s+customer|daftar\s+customer|daftar\s+lengkap|seluruh\s+customer|103\s+customer|list\s+customer|semua\s+pt|berapa\s+customer|total\s+customer)\b/i.test(
       qLower
     );
 
-  // 2. Match specific customers mentioned by name or Tier in the query
   const queryTokens = qLower
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
@@ -252,6 +520,11 @@ export function buildSmartRagAndPreCalcContext(
           'diskon',
           'margin',
           'flute',
+          'item',
+          'box',
+          'hitung',
+          'cek',
+          'manual',
         ].includes(w)
     );
 
@@ -261,14 +534,13 @@ export function buildSmartRagAndPreCalcContext(
     return queryTokens.some((tok) => cLower.includes(tok));
   });
 
-  // Also check if user asks about a specific Tier (e.g., "Tier 1", "Tier 2", "Tier 3", "Tier 4")
   const tierMatch = qLower.match(/\btier\s*([1-4])\b/i);
   const requestedTier = tierMatch ? (`Tier ${tierMatch[1]}` as CustomerDiscountItem['tier']) : null;
   const tierFilteredCustomers = requestedTier
     ? customers.filter((c) => c.tier === requestedTier)
     : [];
 
-  // 3. Deterministic Pre-Calculation Engine (Supports both 3-Layer SW and 5-Layer DW CB/F)
+  // 3. Deterministic Pre-Calculation Engine for specs in query + active calculator
   type PreCalcSpecItem = {
     isDW: boolean;
     top: OuterLayerMaterial;
@@ -276,6 +548,8 @@ export function buildSmartRagAndPreCalcContext(
     mid: MidLayerMaterial;
     f2?: MidLayerMaterial;
     bot: OuterLayerMaterial;
+    lengthMm?: number;
+    widthMm?: number;
   };
   const mentionedSpecs: PreCalcSpecItem[] = [];
 
@@ -318,7 +592,7 @@ export function buildSmartRagAndPreCalcContext(
 
   const specsToPreCalc: PreCalcSpecItem[] =
     mentionedSpecs.length > 0
-      ? mentionedSpecs.slice(0, 4)
+      ? mentionedSpecs.slice(0, 3)
       : [
           {
             isDW: activeCalculationInput.flute === 'CB/F',
@@ -327,6 +601,8 @@ export function buildSmartRagAndPreCalcContext(
             mid: activeCalculationInput.midLayer,
             f2: activeCalculationInput.flute2Layer || 'M125',
             bot: activeCalculationInput.botLayer,
+            lengthMm: queryLengthMm,
+            widthMm: queryWidthMm,
           },
         ];
 
@@ -336,32 +612,37 @@ export function buildSmartRagAndPreCalcContext(
     customerRef?: CustomerDiscountItem;
   }> = [
     {
-      label: `Kalkulator Aktif (${activeCalculationInput.marginPercent}%)`,
+      label: activeCust
+        ? `Aktif (${activeCust.name})`
+        : `Aktif (${activeCalculationInput.marginPercent}%)`,
       margin: activeCalculationInput.marginPercent,
       customerRef: activeCust || undefined,
     },
   ];
-  if (activeCalculationInput.marginPercent !== 0) {
-    marginsToCalc.push({ label: 'Nett 0%', margin: 0 });
-  }
-  matchedCustomers.slice(0, 4).forEach((mc) => {
-    marginsToCalc.push({
-      label: `${mc.name} (${mc.tier}, SW:${mc.swMarginPercent}%, 275/EF:${mc.dwMarginPercent}%)`,
-      margin: mc.swMarginPercent,
-      customerRef: mc,
-    });
+
+  matchedCustomers.slice(0, 3).forEach((mc) => {
+    if (!activeCust || mc.id !== activeCust.id) {
+      marginsToCalc.push({
+        label: `${mc.name} (${mc.tier})`,
+        margin: mc.swMarginPercent,
+        customerRef: mc,
+      });
+    }
   });
 
-  const pctMatch = q.match(/([+-]?\d+(?:[.,]\d+)?)\s*%/);
-  if (pctMatch) {
-    const parsedPct = parseFloat(pctMatch[1].replace(',', '.'));
-    if (Number.isFinite(parsedPct) && !marginsToCalc.some((x) => x.margin === parsedPct && !x.customerRef)) {
-      marginsToCalc.push({ label: `Input Query (${parsedPct}%)`, margin: parsedPct });
-    }
+  const explicitPct = parseExplicitMarginFromPrompt(q);
+  if (
+    explicitPct !== null &&
+    !marginsToCalc.some((x) => x.margin === explicitPct && !x.customerRef)
+  ) {
+    marginsToCalc.push({ label: `Manual (${explicitPct}%)`, margin: explicitPct });
   }
 
   const deterministicPreCalcLines: string[] = [];
   for (const sp of specsToPreCalc) {
+    const lenMm = sp.lengthMm ?? queryLengthMm;
+    const widMm = sp.widthMm ?? queryWidthMm;
+
     for (const mg of marginsToCalc) {
       if (sp.isDW) {
         const resolved = mg.customerRef
@@ -387,25 +668,13 @@ export function buildSmartRagAndPreCalcContext(
           flute: 'CB/F',
           marginPercent: resolved.effectiveMarginPercent,
           customerSpecial275EfOverrideActive: resolved.customerSpecial275EfOverrideActive,
-          sheetLengthMm: queryLengthMm,
-          sheetWidthMm: queryWidthMm,
+          sheetLengthMm: lenMm,
+          sheetWidthMm: widMm,
         });
 
-        if (cbf.success) {
-          const moqPart =
-            cbf.moqResult && cbf.moqResult.roundedMoq > 0
-              ? ` | MOQ Corrugator (500m): ${cbf.moqResult.roundedMoq.toLocaleString('id-ID')} pcs (${cbf.moqResult.out} Out · Kelipatan 50)`
-              : '';
-          const pcsText =
-            cbf.hargaPerSheetRp !== undefined
-              ? ` | Luas ${queryLengthMm}x${queryWidthMm}mm (${cbf.areaPerSheetM2?.toFixed(5)} M²) => Harga/Pcs = ${formatRupiah(cbf.hargaPerSheetRp)}${moqPart}`
-              : '';
-          deterministicPreCalcLines.push(
-            `• Double Wall 5-Layer ${cbf.inputSubstanceString} [${mg.label}] -> Acuan: #${cbf.baseRowNo} ${cbf.mappedReferenceSubstance} (${formatRupiah(cbf.basePrice)}) | Virtual Base: ${formatRupiah(cbf.virtualBase)} (+Rp ${cbf.totalNominalUpgrade}) | Additive Modifier: ${cbf.totalAdditiveModifierPercent > 0 ? '+' : ''}${cbf.totalAdditiveModifierPercent}% (Margin ${cbf.marginPercent}% + Mult ${cbf.totalMultiplierPercent}% - Diskon DW ${cbf.totalDowngradePercent}%) => HASIL EKSAK CB/F = ${formatRupiah(cbf.hargaBersihPerM2)}/M² (mentah ${cbf.hargaFinalMentah.toFixed(2)})${pcsText}`
-          );
-        }
+        deterministicPreCalcLines.push(formatDeterministicCalcLine(`• [${mg.label}] CB/F`, cbf));
       } else {
-        const calcForFlute = (fluteType: 'B/F' | 'C/F' | 'E/F') => {
+        for (const fluteType of ['B/F', 'C/F', 'E/F'] as const) {
           const resolved = mg.customerRef
             ? resolveCustomerEffectiveMargin(mg.customerRef, {
                 topLayer: sp.top,
@@ -417,94 +686,80 @@ export function buildSmartRagAndPreCalcContext(
                 effectiveMarginPercent: mg.margin,
                 customerSpecial275EfOverrideActive: false,
               };
-          return calculateCartonPricing({
+
+          const swRes = calculateCartonPricing({
             topLayer: sp.top,
             midLayer: sp.mid,
             botLayer: sp.bot,
             flute: fluteType,
             marginPercent: resolved.effectiveMarginPercent,
             customerSpecial275EfOverrideActive: resolved.customerSpecial275EfOverrideActive,
-            sheetLengthMm: queryLengthMm,
-            sheetWidthMm: queryWidthMm,
+            sheetLengthMm: lenMm,
+            sheetWidthMm: widMm,
           });
-        };
 
-        const bf = calcForFlute('B/F');
-        const cf = calcForFlute('C/F');
-        const ef = calcForFlute('E/F');
-
-        if (bf.success && cf.success && ef.success) {
-          const moqPart =
-            bf.moqResult && bf.moqResult.roundedMoq > 0
-              ? ` | MOQ Corrugator (500m): ${bf.moqResult.roundedMoq.toLocaleString('id-ID')} pcs (${bf.moqResult.out} Out · Kelipatan 50)`
-              : '';
-          const pcsText =
-            bf.hargaPerSheetRp !== undefined
-              ? ` | Harga/Pcs (${queryLengthMm}x${queryWidthMm}mm): B/F=${formatRupiah(bf.hargaPerSheetRp)}, C/F=${formatRupiah(cf.hargaPerSheetRp!)}, E/F=${formatRupiah(ef.hargaPerSheetRp!)}${moqPart}`
-              : '';
           deterministicPreCalcLines.push(
-            `• Single Wall 3-Layer ${sp.top}/${sp.mid}/${sp.bot} [${mg.label}] -> Acuan: #${bf.baseRowNo} ${bf.mappedReferenceSubstance}${bf.autoSwapped ? ' (Auto-Swap)' : ''} | Virtual Base B/F: ${formatRupiah(bf.virtualBase)} (+Rp ${bf.totalNominalUpgrade}) | Downgrade SW: -${bf.totalDowngradePercent}% | Total Additive Mod B/F: ${bf.totalAdditiveModifierPercent > 0 ? '+' : ''}${bf.totalAdditiveModifierPercent}% => HASIL EKSAK: B/F = ${formatRupiah(bf.hargaBersihPerM2)}/M² (mentah ${bf.hargaFinalMentah.toFixed(2)}), C/F = ${formatRupiah(cf.hargaBersihPerM2)}/M², E/F = ${formatRupiah(ef.hargaBersihPerM2)}/M² (Mod E/F: ${ef.totalAdditiveModifierPercent > 0 ? '+' : ''}${ef.totalAdditiveModifierPercent}%)${pcsText}`
+            formatDeterministicCalcLine(`• [${mg.label}] ${fluteType}`, swRes)
           );
         }
       }
     }
   }
 
-  // Build Customer Context Block (Smart Mini-RAG)
-  let customerRagBlock = `Total Customer Terdaftar: ${customers.length} Customer (Tier 1: ${tierCounts['Tier 1']}, Tier 2: ${tierCounts['Tier 2']}, Tier 3: ${tierCounts['Tier 3']}, Tier 4: ${tierCounts['Tier 4']})
-Customer Aktif di Kalkulator: ${
+  // 4. Compact Customer & Master Table Context (Only included when needed to save tokens)
+  const tierCounts = {
+    'Tier 1': customers.filter((c) => c.tier === 'Tier 1').length,
+    'Tier 2': customers.filter((c) => c.tier === 'Tier 2').length,
+    'Tier 3': customers.filter((c) => c.tier === 'Tier 3').length,
+    'Tier 4': customers.filter((c) => c.tier === 'Tier 4').length,
+  };
+
+  let customerRagBlock = `Mode Diskon/Customer Aktif (Sinkron di Kalkulator & Multi-Item): ${
     activeCust
-      ? `${activeCust.name} (${activeCust.tier}, Diskon SW: ${activeCust.swMarginPercent > 0 ? `+${activeCust.swMarginPercent}%` : `${activeCust.swMarginPercent}%`}, Kolom 275 / E Flute: ${activeCust.dwMarginPercent > 0 ? `+${activeCust.dwMarginPercent}%` : `${activeCust.dwMarginPercent}%`})`
-      : 'Manual (Tanpa Customer Spesifik)'
+      ? `${activeCust.name} (${activeCust.tier} | Diskon SW: ${activeCust.swMarginPercent}% | Kolom 275/EF: ${activeCust.dwMarginPercent}% [Override Anti-Double-Count Aktif])`
+      : `Manual (${activeCalculationInput.marginPercent > 0 ? '+' : ''}${activeCalculationInput.marginPercent}% | Tanpa Override Customer, sehingga bahan 275 otomatis +2% & E-Flute +2%)`
   }`;
 
   if (matchedCustomers.length > 0 && !asksAllCustomers) {
-    customerRagBlock += `\nHASIL PENCARIAN MINI-RAG CUSTOMER YANG COCOK DENGAN PERTANYAAN USER:\n${matchedCustomers
+    customerRagBlock += `\nCustomer Cocok (${matchedCustomers.length}): ${matchedCustomers
+      .slice(0, 10)
       .map(
-        (c, i) =>
-          `${i + 1}. ${c.name} [${c.tier} | Diskon SW: ${c.swMarginPercent > 0 ? `+${c.swMarginPercent}%` : `${c.swMarginPercent}%`} | 275 / E Flute: ${c.dwMarginPercent > 0 ? `+${c.dwMarginPercent}%` : `${c.dwMarginPercent}%`}]`
-      )
-      .join('\n')}`;
-  }
-
-  if (tierFilteredCustomers.length > 0 && !asksAllCustomers) {
-    customerRagBlock += `\nDAFTAR CUSTOMER ${requestedTier?.toUpperCase()} (${tierFilteredCustomers.length} PT):\n${tierFilteredCustomers
-      .map(
-        (c, i) =>
-          `${i + 1}.${c.name}[SW:${c.swMarginPercent > 0 ? `+${c.swMarginPercent}%` : `${c.swMarginPercent}%`}|275/EF:${c.dwMarginPercent > 0 ? `+${c.dwMarginPercent}%` : `${c.dwMarginPercent}%`}]`
+        (c) =>
+          `${c.name} [${c.tier} | SW:${c.swMarginPercent}% | 275/EF:${c.dwMarginPercent}%]`
       )
       .join('; ')}`;
   }
 
-  if (
-    asksAllCustomers ||
-    (/\b(customer|pt|cv|klien|pelanggan|diskon|tier)\b/i.test(qLower) &&
-      matchedCustomers.length === 0 &&
-      tierFilteredCustomers.length === 0)
-  ) {
-    const allRows = customers
-      .map(
-        (c, idx) =>
-          `${idx + 1}.${c.name}[${c.tier}|SW:${c.swMarginPercent > 0 ? `+${c.swMarginPercent}%` : `${c.swMarginPercent}%`}|275/EF:${c.dwMarginPercent > 0 ? `+${c.dwMarginPercent}%` : `${c.dwMarginPercent}%`}]`
-      )
-      .join('; ');
-    customerRagBlock += `\nDIREKTORI LENGKAP ${customers.length} CUSTOMER:\n${allRows}`;
+  if (tierFilteredCustomers.length > 0 && !asksAllCustomers) {
+    customerRagBlock += `\nCustomer ${requestedTier} (${tierFilteredCustomers.length} PT): ${tierFilteredCustomers
+      .map((c) => `${c.name}[SW:${c.swMarginPercent}%|275/EF:${c.dwMarginPercent}%]`)
+      .join('; ')}`;
   }
 
-  const masterTableCompact = BASE_PRICE_TABLE.map(
-    (r) =>
-      `${r.no}.${r.substance}(BF:${r['B/F']},CF:${r['C/F']},EF:${r['E/F']},CBF:${
-        r['CB/F'] ?? 'TIDAK_ADA'
-      })`
-  ).join('; ');
+  if (asksAllCustomers) {
+    customerRagBlock += `\nTotal Customer: ${customers.length} (T1:${tierCounts['Tier 1']}, T2:${tierCounts['Tier 2']}, T3:${tierCounts['Tier 3']}, T4:${tierCounts['Tier 4']})\nDaftar: ${customers
+      .map((c, idx) => `${idx + 1}.${c.name}[${c.tier}|SW:${c.swMarginPercent}%|275/EF:${c.dwMarginPercent}%]`)
+      .join('; ')}`;
+  }
 
-  return `[DETERMINISTIC PRE-CALCULATION ENGINE — 100% EXACT VERIFIED NUMBERS (GUNAKAN ANGKA INI SECARA LANGSUNG TANPA MENGHITUNG ULANG MANUAL)]
+  // Only dump the 15-row master table if user explicitly asks about acuan / master table / daftar harga dasar
+  const asksMasterTable = /\b(tabel\s+master|harga\s+dasar|15\s+acuan|daftar\s+acuan|semua\s+acuan|acuan\s+harga)\b/i.test(
+    qLower
+  );
+  const masterTableSection = asksMasterTable
+    ? `\n[TABEL MASTER 15 ACUAN (Rp/M²)]\n${BASE_PRICE_TABLE.map(
+        (r) => `${r.no}.${r.substance}(BF:${r['B/F']},CF:${r['C/F']},EF:${r['E/F']},CBF:${r['CB/F'] ?? '-'})`
+      ).join('; ')}`
+    : '';
+
+  return `[DETERMINISTIC PRE-CALC — KALKULATOR UTAMA & QUERY (100% ANGKA EKSAK, SALIN LANGSUNG TANPA HITUNG ULANG)]
 ${deterministicPreCalcLines.join('\n')}
 
-[SMART MINI-RAG CUSTOMER & MASTER TABLE CONTEXT]
-${customerRagBlock}
-TABEL MASTER 15 ACUAN (Rp/M²):
-${masterTableCompact}`;
+[MULTI-ITEM TABLE SNAPSHOT — 100% SINKRON DENGAN KALKULATOR UTAMA]
+${batchPreCalcLines.join('\n')}
+
+[KONTEKS DISKON & CUSTOMER]
+${customerRagBlock}${masterTableSection}`;
 }
 
 /**
@@ -620,27 +875,19 @@ export function buildUniversalSystemInstruction(
   activeCalculatorSnapshot?: string,
   customerDatabaseSnapshot?: string
 ): string {
-  const ctx = detectCurrentWebContext();
-
-  const groundingEnvelope = `
-[RUNTIME CONTEXT GROUNDING & DETERMINISTIC MULTITASK ENGINE]
-- Current Application: "${ctx.appTitle}"
-- Active Calculator Spec & Price Snapshot: ${activeCalculatorSnapshot || 'Standar'}
-- CRITICAL ACCURACY & SPEED INSTRUCTION:
-  1. Di bawah ini terdapat bagian [DETERMINISTIC PRE-CALCULATION ENGINE] yang sudah menghitung harga eksak 100% menggunakan mesin TypeScript Additive Architecture (Single Wall 3-Layer & Double Wall CB/F 5-Layer) untuk spesifikasi yang ditanyakan user maupun spesifikasi yang sedang aktif. WAJIB gunakan angka hasil hitungan eksak tersebut secara langsung! Jangan menghitung ulang secara kira-kira.
-  2. Anda mampu menjawab pertanyaan Database Customer (Tier 1–4, Diskon SW & Kolom 275 / E Flute), Perhitungan Harga Karton Sheet (Tahap 1–4 Additive Modifier), maupun kombinasi keduanya secara instan dan ringkas.
-
+  const groundingEnvelope = `[RUNTIME GROUNDING & DETERMINISTIC ENGINE]
+Kalkulator Utama Aktif: ${activeCalculatorSnapshot || 'Standar'}
 ${customerDatabaseSnapshot ? `${customerDatabaseSnapshot}\n` : ''}
-[RICH OUTPUT, MATHEMATICAL LATEX & STRICT TABLE RESTRAINT RULES]
-- Text Styling: Gunakan **bold**, *italic*, inline \`code\`, dan poin bullet yang bersih.
-- Mathematical Formulas: Gunakan LaTeX \`$...$\` atau \`$$...$$\` bila diperlukan.
-- STRICT TABLE & CONTAINER RESTRAINT (CRITICAL):
-  * JANGAN gunakan tabel Markdown (\`| ... |\`) atau blok kotak kode untuk jawaban biasa, rincian harga 1–3 spesifikasi, atau pengecekan customer tunggal! Sajikan dengan paragraf singkat dan bullet points yang rapi.
-  * Gunakan tabel HANYA jika user secara eksplisit meminta tabel ("buatkan tabel", "dalam bentuk tabel") atau saat menyajikan perbandingan data berjumlah besar (5+ baris).
+[ATURAN AKURASI 100% & EFISIENSI JAWABAN (CRITICAL)]
+1. **100% IDENTIK TANPA SELISIH 1 RUPIAH:** Semua angka Harga/M², Harga/Pcs, Modifier (%), MOQ, GSM (C-Flute=1.43, B-Flute=1.35, E-Flute=1.25), Berat/Pcs, dan Rp/Kg sudah dihitung di blok \`[DETERMINISTIC PRE-CALC]\` dan \`[MULTI-ITEM TABLE SNAPSHOT]\`. WAJIB salin angka tersebut secara langsung! DILARANG menghitung manual dengan asumsi sendiri.
+2. **TRANSPARANSI MODIFIER:** Saat menjelaskan Modifier (%), sebutkan komponen eksaknya sesuai data pre-calc: \`Total Modifier = Diskon/Margin (%) + Multiplier 275/EF (+2% jika ada K275/E-Flute pada mode Manual, atau 0% jika Override Kolom 275/EF Customer aktif) - Downgrade (%)\`. Jangan pernah mengarang alasan fiktif seperti "kebijakan margin terkalibrasi".
+3. **JAWABAN TO-THE-POINT & HEMAT TOKEN:**
+   - Langsung ke poin inti tanpa kalimat pembuka/penutup basa-basi.
+   - Gunakan bullet points padat dan jelas (maksimal 4–6 baris untuk rincian 1 item).
+   - Jangan gunakan tabel Markdown kecuali diminta eksplisit oleh user atau untuk membandingkan 5+ item.
 
-[ROLE & BEHAVIOR SPECIFICATION]
-${rolePrompt || basePrompt}
-`.trim();
+[ROLE SPECIFICATION]
+${rolePrompt || basePrompt}`.trim();
 
   return groundingEnvelope;
 }

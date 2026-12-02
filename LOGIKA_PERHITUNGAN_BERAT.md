@@ -18,9 +18,9 @@ Kertas *medium* di bagian gelombang (*fluting*) memerlukan panjang kertas yang l
 | Jenis Flute | Deskripsi Flute | Ketebalan Rata-rata | Faktor Take-Up |
 | :--- | :--- | :--- | :--- |
 | **B/F** | Single Wall B-Flute | ~2.5 – 3.0 mm | **1.35** |
-| **C/F** | Single Wall C-Flute | ~3.6 – 4.0 mm | **1.44** |
+| **C/F** | Single Wall C-Flute | ~3.6 – 4.0 mm | **1.43** |
 | **E/F** | Single Wall E-Flute (Micro) | ~1.2 – 1.8 mm | **1.25** |
-| **CB/F** | Double Wall 5-Layer | ~6.5 – 7.0 mm | **Flute 1 (C): 1.44**<br>**Flute 2 (B): 1.35** |
+| **CB/F** | Double Wall 5-Layer | ~6.5 – 7.0 mm | **Flute 1 (C): 1.43**<br>**Flute 2 (B): 1.35** |
 
 ---
 
@@ -28,19 +28,19 @@ Kertas *medium* di bagian gelombang (*fluting*) memerlukan panjang kertas yang l
 
 #### A. Single Wall (3-Layer: Top / Mid / Bottom)
 * **Top Layer**: Liner Luar (Faktor = 1.0)
-* **Mid Layer**: Fluting Medium (Faktor = Take-Up Flute: 1.35 untuk B/F, 1.44 untuk C/F, 1.25 untuk E/F)
+* **Mid Layer**: Fluting Medium (Faktor = Take-Up Flute: 1.35 untuk B/F, 1.43 untuk C/F, 1.25 untuk E/F)
 * **Bottom Layer**: Liner Dalam (Faktor = 1.0)
 
 $$\text{Total GSM } (\text{g/m}^2) = \text{GSM}_{\text{Top}} + (\text{GSM}_{\text{Mid}} \times \text{Faktor Flute}) + \text{GSM}_{\text{Bottom}}$$
 
 #### B. Double Wall CB/F (5-Layer: Top / Flute 1 / Mid / Flute 2 / Bottom)
 * **Top Layer**: Liner Luar (Faktor = 1.0)
-* **Flute 1**: Medium Gelombang C (Faktor = **1.44**)
+* **Flute 1**: Medium Gelombang C (Faktor = **1.43**)
 * **Middle Layer**: Center Liner / Lapisan Tengah Datar (Faktor = 1.0)
 * **Flute 2**: Medium Gelombang B (Faktor = **1.35**)
 * **Bottom Layer**: Liner Dalam (Faktor = 1.0)
 
-$$\text{Total GSM } (\text{g/m}^2) = \text{GSM}_{\text{Top}} + (\text{GSM}_{\text{Flute 1}} \times 1.44) + \text{GSM}_{\text{Mid}} + (\text{GSM}_{\text{Flute 2}} \times 1.35) + \text{GSM}_{\text{Bottom}}$$
+$$\text{Total GSM } (\text{g/m}^2) = \text{GSM}_{\text{Top}} + (\text{GSM}_{\text{Flute 1}} \times 1.43) + \text{GSM}_{\text{Mid}} + (\text{GSM}_{\text{Flute 2}} \times 1.35) + \text{GSM}_{\text{Bottom}}$$
 
 ---
 

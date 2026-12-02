@@ -420,7 +420,7 @@ export default function App() {
     });
     setMarginStr(String(resolved.effectiveMarginPercent));
     setQuoteTitle(customer.name);
-    setActiveTab('calculator');
+    setActiveTab((prev) => (prev === 'batch' ? 'batch' : 'calculator'));
   };
 
   const handleAddCustomer = (newCust: Omit<CustomerDiscountItem, 'id'>) => {
@@ -502,9 +502,13 @@ export default function App() {
     setActiveTab('calculator');
   };
 
-  const handleLoadPresetInput = (input: PricingInput, title: string) => {
+  const handleLoadPresetInput = (
+    input: PricingInput,
+    title: string,
+    customerId?: string | null
+  ) => {
     setActiveHistoryId(null);
-    setSelectedCustomerId(null);
+    setSelectedCustomerId(customerId !== undefined ? customerId : null);
     setTopLayer(input.topLayer);
     if (input.flute1Layer) setFlute1Layer(input.flute1Layer);
     setMidLayer(input.midLayer);
@@ -888,6 +892,11 @@ export default function App() {
                   if (typeof spec.marginPercent === 'number') {
                     setMarginStr(String(spec.marginPercent));
                   }
+                  if (spec.sheetLengthMm && spec.sheetWidthMm) {
+                    setShowSheetConverter(true);
+                    setSheetLengthStr(String(spec.sheetLengthMm));
+                    setSheetWidthStr(String(spec.sheetWidthMm));
+                  }
                   if (custId !== undefined) {
                     setSelectedCustomerId(custId);
                   }
@@ -900,6 +909,24 @@ export default function App() {
             ) : activeTab === 'batch' ? (
               <BatchCalculator
                 onOpenInSingleCalculator={handleLoadPresetInput}
+                customers={customers}
+                selectedCustomerId={selectedCustomerId}
+                onSelectCustomer={(c) => {
+                  if (c) {
+                    handleSelectCustomer(c);
+                  } else {
+                    setSelectedCustomerId(null);
+                  }
+                }}
+                onAddCustomer={handleAddCustomer}
+                onUpdateCustomer={handleUpdateCustomer}
+                onDeleteCustomer={handleDeleteCustomer}
+                onBulkImportCustomers={handleBulkImportCustomers}
+                activeMarginPercent={currentInput.marginPercent}
+                onChangeMarginPercent={(m) => {
+                  setSelectedCustomerId(null);
+                  setMarginStr(String(m));
+                }}
               />
             ) : activeTab === 'master' ? (
               <MasterTableAndTests

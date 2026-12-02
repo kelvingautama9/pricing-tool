@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   calculateCartonPricing,
   formatRupiah,
@@ -9,7 +9,10 @@ import {
   OUTER_LAYER_OPTIONS,
   MID_LAYER_OPTIONS,
   FLUTE_OPTIONS,
+  CustomerDiscountItem,
+  resolveCustomerEffectiveMargin,
 } from '../utils/pricingEngine';
+import { CustomerDiscountPicker } from './CustomerDiscountPicker';
 import {
   Plus,
   Trash2,
@@ -91,11 +94,31 @@ const DEFAULT_SAMPLE_ITEMS: BatchRowItem[] = [
 ];
 
 interface BatchCalculatorProps {
-  onOpenInSingleCalculator: (input: PricingInput, title: string) => void;
+  onOpenInSingleCalculator: (input: PricingInput, title: string, customerId?: string | null) => void;
+  customers?: CustomerDiscountItem[];
+  selectedCustomerId?: string | null;
+  onSelectCustomer?: (customer: CustomerDiscountItem | null) => void;
+  onAddCustomer?: (item: Omit<CustomerDiscountItem, 'id'>) => void;
+  onUpdateCustomer?: (item: CustomerDiscountItem) => void;
+  onDeleteCustomer?: (id: string) => void;
+  onBulkImportCustomers?: (items: CustomerDiscountItem[]) => void;
+  activeMarginPercent?: number;
+  onChangeMarginPercent?: (margin: number) => void;
+  onBatchItemsChange?: (items: BatchRowItem[]) => void;
 }
 
 export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
   onOpenInSingleCalculator,
+  customers = [],
+  selectedCustomerId = null,
+  onSelectCustomer,
+  onAddCustomer,
+  onUpdateCustomer,
+  onDeleteCustomer,
+  onBulkImportCustomers,
+  activeMarginPercent,
+  onChangeMarginPercent,
+  onBatchItemsChange,
 }) => {
   const [items, setItems] = useState<BatchRowItem[]>(() => {
     try {
@@ -122,33 +145,77 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
 
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [viewMode, setViewMode] = useState<'adaptive' | 'table'>('adaptive');
-  const [globalMarginValue, setGlobalMarginValue] = useState<number>(0);
-  const [customMarginInput, setCustomMarginInput] = useState<string>('0');
+  const [globalMarginValue, setGlobalMarginValue] = useState<number>(() =>
+    typeof activeMarginPercent === 'number' ? activeMarginPercent : (items[0]?.marginPercent ?? 0)
+  );
+  const [customMarginInput, setCustomMarginInput] = useState<string>(() =>
+    String(typeof activeMarginPercent === 'number' ? activeMarginPercent : (items[0]?.marginPercent ?? 0))
+  );
   const [marginAppliedFeedback, setMarginAppliedFeedback] = useState(false);
 
-  // Save to LocalStorage whenever items change
-  const saveItems = useCallback((newItems: BatchRowItem[]) => {
-    setItems(newItems);
-    try {
-      localStorage.setItem('mypak_batch_items', JSON.stringify(newItems));
-    } catch {
-      // ignore
-    }
-  }, []);
+  const activeCustomer = useMemo(
+    () => customers.find((c) => c.id === selectedCustomerId) || null,
+    [customers, selectedCustomerId]
+  );
 
-  // Compute live calculations for all rows
+  // Sync globalMarginValue when Kalkulator Utama margin changes
+  useEffect(() => {
+    if (typeof activeMarginPercent === 'number' && !activeCustomer) {
+      setGlobalMarginValue(activeMarginPercent);
+      setCustomMarginInput(String(activeMarginPercent));
+    }
+  }, [activeMarginPercent, activeCustomer]);
+
+  // Save to LocalStorage whenever items change
+  const saveItems = useCallback(
+    (newItems: BatchRowItem[]) => {
+      setItems(newItems);
+      onBatchItemsChange?.(newItems);
+      try {
+        localStorage.setItem('mypak_batch_items', JSON.stringify(newItems));
+      } catch {
+        // ignore
+      }
+    },
+    [onBatchItemsChange]
+  );
+
+  // Compute live calculations for all rows using the EXACT same logic as Kalkulator Utama
   const calculatedRows = useMemo(() => {
     return items.map((item, index) => {
+      const flute1 = item.flute === 'CB/F' ? (item.flute1Layer || 'M125') : undefined;
+      const flute2 = item.flute === 'CB/F' ? (item.flute2Layer || 'M125') : undefined;
+
+      const customerResolution = activeCustomer
+        ? resolveCustomerEffectiveMargin(activeCustomer, {
+            topLayer: item.topLayer,
+            flute1Layer: flute1,
+            midLayer: item.midLayer,
+            flute2Layer: flute2,
+            botLayer: item.botLayer,
+            flute: item.flute,
+          })
+        : null;
+
+      const effectiveMargin = customerResolution
+        ? customerResolution.effectiveMarginPercent
+        : typeof activeMarginPercent === 'number'
+        ? activeMarginPercent
+        : item.marginPercent || 0;
+
       const pricingInput: PricingInput = {
         flute: item.flute,
         topLayer: item.topLayer,
-        flute1Layer: item.flute === 'CB/F' ? (item.flute1Layer || 'M125') : undefined,
+        flute1Layer: flute1,
         midLayer: item.midLayer,
-        flute2Layer: item.flute === 'CB/F' ? (item.flute2Layer || 'M125') : undefined,
+        flute2Layer: flute2,
         botLayer: item.botLayer,
         sheetLengthMm: item.sheetLengthMm,
         sheetWidthMm: item.sheetWidthMm,
-        marginPercent: item.marginPercent || 0,
+        marginPercent: effectiveMargin,
+        customerSpecial275EfOverrideActive: Boolean(
+          customerResolution?.customerSpecial275EfOverrideActive
+        ),
         quantityPcs: item.quantityPcs,
       };
 
@@ -156,12 +223,16 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
 
       return {
         rowNumber: index + 1,
-        item,
+        item: {
+          ...item,
+          marginPercent: effectiveMargin,
+        },
         pricingInput,
         result,
+        customerResolution,
       };
     });
-  }, [items]);
+  }, [items, activeCustomer, activeMarginPercent]);
 
   // Aggregate stats
   const aggregateStats = useMemo(() => {
@@ -212,8 +283,10 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
     saveItems([...items, newItem]);
   };
 
-  // Handler: Apply global margin/discount to all items
+  // Handler: Apply global margin/discount to all items (100% synced with Kalkulator Utama)
   const handleApplyGlobalMargin = (margin: number) => {
+    onSelectCustomer?.(null);
+    onChangeMarginPercent?.(margin);
     setGlobalMarginValue(margin);
     setCustomMarginInput(margin.toString());
     const updated = items.map((item) => ({
@@ -468,29 +541,35 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       </div>
 
       {/* ========================================================= */}
-      {/* 2. Acuan Diskon / Margin Global                           */}
+      {/* 2. Acuan Diskon / Margin Global & Customer (Synced)       */}
       {/* ========================================================= */}
       <div className="p-2.5 sm:p-3 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-semibold text-[#1C1B1A] dark:text-[#F2EFE9]">
               Acuan Diskon / Margin Global
             </span>
-            <span className="text-[11px] text-neutral-500 dark:text-neutral-400 hidden md:inline">
-              (Hitung & terapkan ke seluruh item)
-            </span>
+            {activeCustomer ? (
+              <span className="px-2 py-0.5 rounded-xs bg-[#C65D3B]/12 text-[#C65D3B] font-mono text-[10.5px] font-bold">
+                {activeCustomer.name} (SW: {activeCustomer.swMarginPercent > 0 ? `+${activeCustomer.swMarginPercent}%` : `${activeCustomer.swMarginPercent}%`} · 275/EF: {activeCustomer.dwMarginPercent > 0 ? `+${activeCustomer.dwMarginPercent}%` : `${activeCustomer.dwMarginPercent}%`})
+              </span>
+            ) : (
+              <span className="text-[11px] text-neutral-500 dark:text-neutral-400 hidden md:inline">
+                (Tersinkronisasi dengan Kalkulator Utama)
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            {/* Quick Chips */}
-            <div className="flex items-center gap-1 bg-black/4 dark:bg-white/6 p-0.5 rounded-md border border-black/6 dark:border-white/8 text-[11px] font-mono">
-              {[-10, -5, 0, 5, 10, 15].map((pct) => (
+            {/* Quick Chips (Same preset list as Kalkulator Utama) */}
+            <div className="flex flex-wrap items-center gap-1 bg-black/4 dark:bg-white/6 p-0.5 rounded-md border border-black/6 dark:border-white/8 text-[11px] font-mono">
+              {[-10, -5, -2.5, 0, 5, 7.5, 9, 13].map((pct) => (
                 <button
                   key={pct}
                   type="button"
                   onClick={() => handleApplyGlobalMargin(pct)}
                   className={`px-2 py-0.5 rounded-xs transition-colors cursor-pointer ${
-                    globalMarginValue === pct
+                    !activeCustomer && globalMarginValue === pct
                       ? 'bg-[#C65D3B] text-white font-bold shadow-2xs'
                       : 'text-neutral-600 dark:text-neutral-400 hover:text-[#1C1B1A] dark:hover:text-white'
                   }`}
@@ -500,34 +579,55 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
               ))}
             </div>
 
-            {/* Custom Input + Button */}
+            {/* Custom Input + Button + Customer Picker */}
             <div className="flex items-center gap-1.5">
               <div className="relative flex items-center">
                 <input
                   type="number"
+                  step="0.1"
                   value={customMarginInput}
                   onChange={(e) => setCustomMarginInput(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
-                      handleApplyGlobalMargin(Number(customMarginInput) || 0);
+                      const val = parseFloat(customMarginInput.replace(',', '.'));
+                      handleApplyGlobalMargin(Number.isFinite(val) ? val : 0);
                     }
                   }}
                   placeholder="0"
                   aria-label="Input persentase margin atau diskon global"
                   className="w-16 px-2 py-1 text-center text-xs font-mono font-bold rounded-md bg-black/4 dark:bg-white/6 border border-black/10 dark:border-white/12 text-[#1C1B1A] dark:text-[#F2EFE9] focus:border-[#C65D3B] outline-hidden"
                 />
-                <span className="absolute right-2 text-xs font-mono text-neutral-400 pointer-events-none">
+                <span className="absolute right-1.5 text-xs font-mono text-neutral-400 pointer-events-none">
                   %
                 </span>
               </div>
 
               <button
                 type="button"
-                onClick={() => handleApplyGlobalMargin(Number(customMarginInput) || 0)}
-                className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-[#C65D3B] hover:bg-[#b04f30] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                onClick={() => {
+                  const val = parseFloat(customMarginInput.replace(',', '.'));
+                  handleApplyGlobalMargin(Number.isFinite(val) ? val : 0);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#C65D3B] hover:bg-[#b04f30] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
               >
                 <span>Terapkan</span>
               </button>
+
+              {onSelectCustomer && onAddCustomer && onUpdateCustomer && onDeleteCustomer && onBulkImportCustomers && (
+                <CustomerDiscountPicker
+                  customers={customers}
+                  selectedCustomerId={selectedCustomerId}
+                  onSelectCustomer={(cust) => {
+                    onSelectCustomer(cust);
+                    setMarginAppliedFeedback(true);
+                    setTimeout(() => setMarginAppliedFeedback(false), 2500);
+                  }}
+                  onAddCustomer={onAddCustomer}
+                  onUpdateCustomer={onUpdateCustomer}
+                  onDeleteCustomer={onDeleteCustomer}
+                  onBulkImportCustomers={onBulkImportCustomers}
+                />
+              )}
             </div>
           </div>
         </div>
@@ -535,7 +635,9 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
           <div className="mt-2 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
             <Check className="w-3.5 h-3.5" />
             <span>
-              Diskon/Margin {globalMarginValue > 0 ? `+${globalMarginValue}%` : `${globalMarginValue}%`} berhasil diterapkan ke seluruh {items.length} item!
+              {activeCustomer
+                ? `Acuan Customer ${activeCustomer.name} (Proteksi Anti-Double-Count 275/EF) diterapkan ke seluruh ${items.length} item!`
+                : `Diskon/Margin ${globalMarginValue > 0 ? `+${globalMarginValue}%` : `${globalMarginValue}%`} berhasil diterapkan ke seluruh ${items.length} item!`}
             </span>
           </div>
         )}
@@ -847,7 +949,9 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                         <div className="flex items-center justify-center gap-1">
                           <button
                             type="button"
-                            onClick={() => onOpenInSingleCalculator(pricingInput, item.name)}
+                            onClick={() =>
+                              onOpenInSingleCalculator(pricingInput, item.name, selectedCustomerId)
+                            }
                             className="p-1 rounded-xs text-neutral-500 hover:text-[#C65D3B] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
                             title="Buka rincian lengkap di Kalkulator Utama"
                           >
@@ -1158,7 +1262,9 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => onOpenInSingleCalculator(pricingInput, item.name)}
+                  onClick={() =>
+                    onOpenInSingleCalculator(pricingInput, item.name, selectedCustomerId)
+                  }
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xs bg-[#1C1B1A]/8 dark:bg-white/10 hover:bg-[#C65D3B] hover:text-white text-[#1C1B1A] dark:text-[#F2EFE9] text-xs font-semibold transition-colors cursor-pointer"
                 >
                   <Calculator className="w-3 h-3" />

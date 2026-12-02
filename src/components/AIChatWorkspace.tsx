@@ -73,7 +73,6 @@ import {
   PricingCalculationResult,
   PricingInput,
   CustomerDiscountItem,
-  BASE_PRICE_TABLE,
   formatRupiah,
 } from '../utils/pricingEngine';
 import { RichMessageContent } from './RichMessageContent';
@@ -103,13 +102,17 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   const [modelPopoverOpen, setModelPopoverOpen] = useState<boolean>(false);
   const [providerTab, setProviderTab] = useState<AIProviderType>('gemini');
 
-  // 2. Roles Library State
+  // 2. Roles Library State (Auto-syncs built-in roles with latest definitions while keeping custom roles)
   const [roles, setRoles] = useState<Role[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_AI_ROLES);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const builtInIds = new Set(BUILT_IN_ROLES.map((r) => r.id));
+          const customRoles = parsed.filter((r: Role) => !builtInIds.has(r.id));
+          return [...BUILT_IN_ROLES, ...customRoles];
+        }
       }
     } catch {
       // Fallback
@@ -472,63 +475,49 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     }
   }, [providerTab]);
 
+  // Active customer reference (synced with Kalkulator Utama & Multi-Item)
+  const activeCustomer = useMemo(
+    () => customers.find((c) => c.id === selectedCustomerId) || null,
+    [customers, selectedCustomerId]
+  );
+
   // Snapshot of the active calculator state for zero-hallucination grounding
   const calculatorSnapshot = useMemo(() => {
     if (!activeCalculation.success) {
       return `Invalid Input (${activeCalculation.errorMessage || 'Error'})`;
     }
-    return `Substance=${activeCalculation.inputSubstanceString}, Flute=${activeCalculation.input.flute}, Acuan=${activeCalculation.mappedReferenceSubstance} (${formatRupiah(
+    const modSign = activeCalculation.totalAdditiveModifierPercent > 0 ? '+' : '';
+    const multLabel = activeCalculation.input.customerSpecial275EfOverrideActive
+      ? '0% [Override 275/EF Customer Aktif]'
+      : `+${activeCalculation.totalMultiplierPercent}%`;
+    const pcsPart =
+      activeCalculation.hargaPerSheetRp !== undefined && activeCalculation.areaPerSheetM2
+        ? `, Uk=${activeCalculation.input.sheetLengthMm}x${activeCalculation.input.sheetWidthMm}mm (${activeCalculation.areaPerSheetM2.toFixed(5)} M²), Harga/Pcs=${formatRupiah(activeCalculation.hargaPerSheetRp)}`
+        : '';
+    const moqPart =
+      activeCalculation.moqResult && activeCalculation.moqResult.roundedMoq > 0
+        ? `, MOQ=${activeCalculation.moqResult.roundedMoq.toLocaleString('id-ID')} pcs (${activeCalculation.moqResult.out} Out)`
+        : '';
+    const weightPart =
+      activeCalculation.weightResult && activeCalculation.weightResult.totalGsm > 0
+        ? `, GSM=${activeCalculation.weightResult.totalGsm.toLocaleString('id-ID', { maximumFractionDigits: 2 })} g/m², Berat/Pcs=${activeCalculation.weightResult.beratPerPcsGram.toLocaleString('id-ID', { maximumFractionDigits: 2 })}g, Rp/Kg=Rp ${activeCalculation.weightResult.rpPerKg.toLocaleString('id-ID')}`
+        : '';
+    const custPart = activeCustomer
+      ? `Customer=${activeCustomer.name} (${activeCustomer.tier})`
+      : 'Customer=Manual';
+
+    return `${custPart}, Spek=${activeCalculation.inputSubstanceString} (${activeCalculation.input.flute}), Acuan=#${activeCalculation.baseRowNo} ${activeCalculation.mappedReferenceSubstance} (${formatRupiah(
       activeCalculation.basePrice
-    )}), VirtualBase=${formatRupiah(
+    )}), VBase=${formatRupiah(
       activeCalculation.virtualBase
-    )}, Downgrade=-${activeCalculation.totalDowngradePercent}%, Margin=${
+    )}, TotalMod=${modSign}${activeCalculation.totalAdditiveModifierPercent}% (Diskon/Margin=${
       activeCalculation.marginPercent
-    }%, Multiplier=+${
-      activeCalculation.totalMultiplierPercent
-    }%, Decimal=${activeCalculation.hargaFinalMentah.toFixed(
+    }% + Mult275/EF=${multLabel} - Downgrade=${
+      activeCalculation.totalDowngradePercent
+    }%), Decimal=${activeCalculation.hargaFinalMentah.toFixed(
       2
-    )}, HargaBersihPerM2=${formatRupiah(activeCalculation.hargaBersihPerM2)}`;
-  }, [activeCalculation]);
-
-  // Live Customer Database + Master Price Table Snapshot for Multitasking across ALL Roles
-  const customerDatabaseSnapshot = useMemo(() => {
-    const activeCust = customers.find((c) => c.id === selectedCustomerId);
-    const tierCounts = {
-      'Tier 1': customers.filter((c) => c.tier === 'Tier 1').length,
-      'Tier 2': customers.filter((c) => c.tier === 'Tier 2').length,
-      'Tier 3': customers.filter((c) => c.tier === 'Tier 3').length,
-      'Tier 4': customers.filter((c) => c.tier === 'Tier 4').length,
-    };
-
-    const customerRows = customers
-      .map(
-        (c, idx) =>
-          `${idx + 1}.${c.name}[${c.tier}|SW:${
-            c.swMarginPercent > 0 ? `+${c.swMarginPercent}%` : `${c.swMarginPercent}%`
-          }|275/EF:${
-            c.dwMarginPercent > 0 ? `+${c.dwMarginPercent}%` : `${c.dwMarginPercent}%`
-          }]`
-      )
-      .join('; ');
-
-    const masterTableRows = BASE_PRICE_TABLE.map(
-      (r) =>
-        `${r.no}.${r.substance}(BF:${r['B/F']},CF:${r['C/F']},EF:${r['E/F']},CBF:${
-          r['CB/F'] ?? 'TIDAK_ADA'
-        })`
-    ).join('; ');
-
-    return `Total Customer: ${customers.length} (Tier 1:${tierCounts['Tier 1']}, Tier 2:${tierCounts['Tier 2']}, Tier 3:${tierCounts['Tier 3']}, Tier 4:${tierCounts['Tier 4']})
-Customer Aktif di Kalkulator: ${
-      activeCust
-        ? `${activeCust.name} (${activeCust.tier}, SW:${activeCust.swMarginPercent}%, 275/EF:${activeCust.dwMarginPercent}%)`
-        : 'Manual'
-    }
-DATABASE CUSTOMER (Format: No.Nama[Tier|SW:Margin|275/EF:Margin]):
-${customerRows}
-TABEL MASTER 15 ACUAN (Rp/M²):
-${masterTableRows}`;
-  }, [customers, selectedCustomerId]);
+    )}, Harga/M2=${formatRupiah(activeCalculation.hargaBersihPerM2)}${pcsPart}${moqPart}${weightPart}`;
+  }, [activeCalculation, activeCustomer]);
 
   // Estimate current token usage
   const estimatedActiveTokens = useMemo(() => {
@@ -1793,19 +1782,23 @@ ${masterTableRows}`;
                       userPromptText={prevUserPrompt}
                     />
 
-                    {/* 5. DIRECT CALCULATOR ACTION CHIPS (Interactive AI Actions) */}
+                    {/* 5. DIRECT CALCULATOR ACTION CHIPS (Interactive AI Actions - 100% Synced) */}
                     {!isUser && !msg.isStreaming && onApplySpecToCalculator && (() => {
                       const detectedSpecs: DetectedSpecAction[] = extractSpecsFromText(
                         msg.content,
                         activeCalculation.input.flute,
-                        activeCalculation.input.marginPercent
+                        activeCalculation.input.marginPercent,
+                        activeCustomer,
+                        activeCalculation.input.sheetLengthMm,
+                        activeCalculation.input.sheetWidthMm,
+                        prevUserPrompt
                       );
                       if (detectedSpecs.length === 0) return null;
                       return (
                         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                           {detectedSpecs.map((specItem) => (
                             <button
-                              key={`${specItem.label}-${specItem.pricePerM2}`}
+                              key={`${specItem.label}-${specItem.pricePerM2}-${specItem.marginPercent}`}
                               type="button"
                               onClick={() => {
                                 triggerHaptic('medium');
@@ -1817,12 +1810,15 @@ ${masterTableRows}`;
                                     flute2Layer: specItem.flute2Layer,
                                     botLayer: specItem.botLayer,
                                     flute: specItem.flute,
+                                    marginPercent: specItem.marginPercent,
+                                    sheetLengthMm: specItem.sheetLengthMm,
+                                    sheetWidthMm: specItem.sheetWidthMm,
                                   },
-                                  undefined,
+                                  specItem.customerId,
                                   `AI · ${specItem.label}`
                                 );
                               }}
-                              title="Terapkan spesifikasi ini langsung ke Kalkulator Utama"
+                              title="Terapkan spesifikasi & diskon ini langsung ke Kalkulator Utama"
                               className="px-2 py-1 rounded-xs bg-[#C65D3B]/10 hover:bg-[#C65D3B] text-[#C65D3B] hover:text-white border border-[#C65D3B]/30 text-[10.5px] font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
                               <Zap className="w-3 h-3 shrink-0" />
