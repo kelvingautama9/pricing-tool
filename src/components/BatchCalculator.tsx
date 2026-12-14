@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   calculateCartonPricing,
   formatRupiah,
@@ -14,6 +14,11 @@ import {
 } from '../utils/pricingEngine';
 import { CustomerDiscountPicker } from './CustomerDiscountPicker';
 import {
+  ExcelSelectCell,
+  ExcelNumberCell,
+  GridMoveDirection,
+} from './ExcelSpreadsheetCells';
+import {
   Plus,
   Trash2,
   Copy,
@@ -22,8 +27,73 @@ import {
   RotateCcw,
   Check,
   Calculator,
+  Columns3,
+  GripVertical,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+
+type BatchColumnKey =
+  | 'flute'
+  | 'layers'
+  | 'dimensions'
+  | 'moq'
+  | 'hargaPcs'
+  | 'modifier'
+  | 'hargaM2'
+  | 'beratPcs'
+  | 'rpPerKg'
+  | 'actions';
+
+const BATCH_COLUMNS_META: Array<{ key: BatchColumnKey; label: string }> = [
+  { key: 'flute', label: 'Flute' },
+  { key: 'layers', label: 'Susunan Layer' },
+  { key: 'dimensions', label: 'Dimensi (mm)' },
+  { key: 'moq', label: 'MOQ' },
+  { key: 'hargaPcs', label: 'Harga / Pcs' },
+  { key: 'modifier', label: 'Modifier %' },
+  { key: 'hargaM2', label: 'Harga / M²' },
+  { key: 'beratPcs', label: 'Berat / Pcs' },
+  { key: 'rpPerKg', label: 'Rp / Kg' },
+  { key: 'actions', label: 'Aksi' },
+];
+
+const BATCH_COLUMN_LABEL_MAP: Record<BatchColumnKey, string> = Object.fromEntries(
+  BATCH_COLUMNS_META.map((c) => [c.key, c.label])
+) as Record<BatchColumnKey, string>;
+
+const DEFAULT_COLUMN_ORDER: BatchColumnKey[] = BATCH_COLUMNS_META.map((c) => c.key);
+
+const DEFAULT_VISIBLE_COLUMNS: Record<BatchColumnKey, boolean> = {
+  flute: true,
+  layers: true,
+  dimensions: true,
+  moq: true,
+  hargaPcs: true,
+  modifier: true,
+  hargaM2: true,
+  beratPcs: true,
+  rpPerKg: true,
+  actions: true,
+};
+
+const STORAGE_KEY_VISIBLE_COLS = 'mypak_batch_visible_cols_v1';
+const STORAGE_KEY_COL_ORDER = 'mypak_batch_col_order_v1';
+
+type EditableCellColKey =
+  | 'flute'
+  | 'topLayer'
+  | 'flute1Layer'
+  | 'midLayer'
+  | 'flute2Layer'
+  | 'botLayer'
+  | 'sheetLengthMm'
+  | 'sheetWidthMm';
+
+function formatWeightKg(kg: number): string {
+  return kg.toFixed(4);
+}
 
 export interface BatchRowItem {
   id: string;
@@ -144,7 +214,44 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
   });
 
   const [copiedSummary, setCopiedSummary] = useState(false);
-  const [viewMode, setViewMode] = useState<'adaptive' | 'table'>('adaptive');
+  const [visibleColumns, setVisibleColumns] = useState<Record<BatchColumnKey, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_VISIBLE_COLS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return { ...DEFAULT_VISIBLE_COLUMNS, ...parsed };
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_VISIBLE_COLUMNS;
+  });
+  const [columnOrder, setColumnOrder] = useState<BatchColumnKey[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_COL_ORDER);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter((k): k is BatchColumnKey =>
+            DEFAULT_COLUMN_ORDER.includes(k as BatchColumnKey)
+          );
+          const missing = DEFAULT_COLUMN_ORDER.filter((k) => !valid.includes(k));
+          return [...valid, ...missing];
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_COLUMN_ORDER;
+  });
+  const [draggedCol, setDraggedCol] = useState<BatchColumnKey | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    key: BatchColumnKey;
+    position: 'before' | 'after';
+  } | null>(null);
+  const [columnMenuOpen, setColumnMenuOpen] = useState(false);
+  const columnMenuRef = useRef<HTMLDivElement | null>(null);
+  const cellRefsMap = useRef<Map<string, HTMLElement>>(new Map());
   const [globalMarginValue, setGlobalMarginValue] = useState<number>(() =>
     typeof activeMarginPercent === 'number' ? activeMarginPercent : (items[0]?.marginPercent ?? 0)
   );
@@ -152,6 +259,225 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
     String(typeof activeMarginPercent === 'number' ? activeMarginPercent : (items[0]?.marginPercent ?? 0))
   );
   const [marginAppliedFeedback, setMarginAppliedFeedback] = useState(false);
+
+  // Persist custom column visibility & custom order
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_VISIBLE_COLS, JSON.stringify(visibleColumns));
+    } catch {
+      // ignore
+    }
+  }, [visibleColumns]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_COL_ORDER, JSON.stringify(columnOrder));
+    } catch {
+      // ignore
+    }
+  }, [columnOrder]);
+
+  // Close column filter dropdown on outside click or Escape
+  useEffect(() => {
+    if (!columnMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (columnMenuRef.current && !columnMenuRef.current.contains(e.target as Node)) {
+        setColumnMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setColumnMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [columnMenuOpen]);
+
+  const toggleColumnVisibility = (key: BatchColumnKey) => {
+    setVisibleColumns((prev) => {
+      const activeCount = Object.values(prev).filter(Boolean).length;
+      if (prev[key] && activeCount <= 1) return prev; // Keep at least 1 column visible
+      return { ...prev, [key]: !prev[key] };
+    });
+  };
+
+  const reorderColumns = useCallback(
+    (sourceKey: BatchColumnKey, targetKey: BatchColumnKey, position: 'before' | 'after') => {
+      if (sourceKey === targetKey) return;
+      setColumnOrder((prev) => {
+        const withoutSource = prev.filter((k) => k !== sourceKey);
+        const targetIdx = withoutSource.indexOf(targetKey);
+        if (targetIdx === -1) return prev;
+        const insertIdx = position === 'before' ? targetIdx : targetIdx + 1;
+        const next = [...withoutSource];
+        next.splice(insertIdx, 0, sourceKey);
+        return next;
+      });
+    },
+    []
+  );
+
+  const moveColumnByStep = useCallback((key: BatchColumnKey, delta: -1 | 1) => {
+    setColumnOrder((prev) => {
+      const idx = prev.indexOf(key);
+      if (idx === -1) return prev;
+      const targetIdx = idx + delta;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const resetColumnsToDefault = () => {
+    setVisibleColumns(DEFAULT_VISIBLE_COLUMNS);
+    setColumnOrder(DEFAULT_COLUMN_ORDER);
+  };
+
+  const orderedVisibleColumns = useMemo(
+    () => columnOrder.filter((key) => visibleColumns[key]),
+    [columnOrder, visibleColumns]
+  );
+
+  const visibleColCount = orderedVisibleColumns.length;
+
+  const isCustomColumnOrder = useMemo(
+    () => columnOrder.some((key, idx) => key !== DEFAULT_COLUMN_ORDER[idx]),
+    [columnOrder]
+  );
+
+  // Dynamic logical order of all editable cells reflecting custom column order
+  const dynamicEditableColOrder = useMemo<EditableCellColKey[]>(() => {
+    const order: EditableCellColKey[] = [];
+    for (const colKey of columnOrder) {
+      if (colKey === 'flute') order.push('flute');
+      else if (colKey === 'layers') {
+        order.push('topLayer', 'flute1Layer', 'midLayer', 'flute2Layer', 'botLayer');
+      } else if (colKey === 'dimensions') {
+        order.push('sheetLengthMm', 'sheetWidthMm');
+      }
+    }
+    return order;
+  }, [columnOrder]);
+
+  // Helper: get list of visible editable columns for a specific row (respects custom column order)
+  const getRowEditableCols = useCallback(
+    (item: BatchRowItem): EditableCellColKey[] => {
+      const isDw = item.flute === 'CB/F';
+      const cols: EditableCellColKey[] = [];
+      for (const colKey of orderedVisibleColumns) {
+        if (colKey === 'flute') {
+          cols.push('flute');
+        } else if (colKey === 'layers') {
+          cols.push('topLayer');
+          if (isDw) cols.push('flute1Layer');
+          cols.push('midLayer');
+          if (isDw) cols.push('flute2Layer');
+          cols.push('botLayer');
+        } else if (colKey === 'dimensions') {
+          cols.push('sheetLengthMm', 'sheetWidthMm');
+        }
+      }
+      return cols;
+    },
+    [orderedVisibleColumns]
+  );
+
+  const registerCellRef = useCallback(
+    (rowIdx: number, colKey: EditableCellColKey) => (el: HTMLElement | null) => {
+      const mapKey = `${rowIdx}:${colKey}`;
+      if (el) {
+        cellRefsMap.current.set(mapKey, el);
+      } else {
+        cellRefsMap.current.delete(mapKey);
+      }
+    },
+    []
+  );
+
+  const focusGridCell = useCallback((rowIdx: number, colKey: EditableCellColKey) => {
+    const el = cellRefsMap.current.get(`${rowIdx}:${colKey}`);
+    if (el) {
+      el.focus();
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, []);
+
+  // Excel-like grid navigation handler across rows and columns
+  const handleNavigateGrid = useCallback(
+    (rowIdx: number, colKey: EditableCellColKey, dir: GridMoveDirection) => {
+      const currentRow = items[rowIdx];
+      if (!currentRow) return;
+      const rowCols = getRowEditableCols(currentRow);
+      const colPos = rowCols.indexOf(colKey);
+      if (colPos === -1) return;
+
+      if (dir === 'right') {
+        if (colPos < rowCols.length - 1) {
+          focusGridCell(rowIdx, rowCols[colPos + 1]);
+        }
+        return;
+      }
+
+      if (dir === 'left') {
+        if (colPos > 0) {
+          focusGridCell(rowIdx, rowCols[colPos - 1]);
+        }
+        return;
+      }
+
+      if (dir === 'next') {
+        if (colPos < rowCols.length - 1) {
+          focusGridCell(rowIdx, rowCols[colPos + 1]);
+        } else if (rowIdx < items.length - 1) {
+          const nextCols = getRowEditableCols(items[rowIdx + 1]);
+          if (nextCols.length > 0) focusGridCell(rowIdx + 1, nextCols[0]);
+        }
+        return;
+      }
+
+      if (dir === 'prev') {
+        if (colPos > 0) {
+          focusGridCell(rowIdx, rowCols[colPos - 1]);
+        } else if (rowIdx > 0) {
+          const prevCols = getRowEditableCols(items[rowIdx - 1]);
+          if (prevCols.length > 0) focusGridCell(rowIdx - 1, prevCols[prevCols.length - 1]);
+        }
+        return;
+      }
+
+      if (dir === 'down' || dir === 'up') {
+        const targetRowIdx = dir === 'down' ? rowIdx + 1 : rowIdx - 1;
+        if (targetRowIdx < 0 || targetRowIdx >= items.length) return;
+
+        const targetRow = items[targetRowIdx];
+        const targetCols = getRowEditableCols(targetRow);
+        if (targetCols.length === 0) return;
+
+        // Match exact column if present; otherwise snap to nearest logical column (e.g. CB/F -> SW)
+        if (targetCols.includes(colKey)) {
+          focusGridCell(targetRowIdx, colKey);
+        } else {
+          const logicalIdx = dynamicEditableColOrder.indexOf(colKey);
+          let bestCol = targetCols[0];
+          let bestDist = Infinity;
+          for (const candidate of targetCols) {
+            const dist = Math.abs(dynamicEditableColOrder.indexOf(candidate) - logicalIdx);
+            if (dist < bestDist) {
+              bestDist = dist;
+              bestCol = candidate;
+            }
+          }
+          focusGridCell(targetRowIdx, bestCol);
+        }
+      }
+    },
+    [items, getRowEditableCols, focusGridCell, dynamicEditableColOrder]
+  );
 
   const activeCustomer = useMemo(
     () => customers.find((c) => c.id === selectedCustomerId) || null,
@@ -266,7 +592,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
     };
   }, [calculatedRows]);
 
-  // Handler: Add new row
+  // Handler: Add new row & focus its first editable cell immediately
   const handleAddRow = () => {
     const newItem: BatchRowItem = {
       id: `batch-${Date.now()}`,
@@ -280,7 +606,14 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       marginPercent: globalMarginValue,
       quantityPcs: 1000,
     };
+    const nextRowIndex = items.length;
     saveItems([...items, newItem]);
+    requestAnimationFrame(() => {
+      const nextCols = getRowEditableCols(newItem);
+      if (nextCols.length > 0) {
+        focusGridCell(nextRowIndex, nextCols[0]);
+      }
+    });
   };
 
   // Handler: Apply global margin/discount to all items (100% synced with Kalkulator Utama)
@@ -315,10 +648,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
 
   // Handler: Delete row
   const handleDeleteRow = (id: string) => {
-    if (items.length <= 1) {
-      alert('Minimal harus ada 1 baris item di tabel batch.');
-      return;
-    }
+    if (items.length <= 1) return;
     saveItems(items.filter((i) => i.id !== id));
   };
 
@@ -385,10 +715,10 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
         `   • Harga/M² : ${formatRupiah(result.hargaBersihPerM2)}`,
         `   • *Harga/Pcs: ${result.hargaPerSheetRp !== undefined ? formatRupiah(result.hargaPerSheetRp) : '-'}*`,
         result.weightResult
-          ? `   • Berat    : ${result.weightResult.beratPerPcsGram.toLocaleString('id-ID', { maximumFractionDigits: 1 })} g | Rp ${result.weightResult.rpPerKg.toLocaleString('id-ID')}/kg`
+          ? `   • Berat    : ${formatWeightKg(result.weightResult.beratPerPcsKg)} kg | Rp ${result.weightResult.rpPerKg.toLocaleString('id-ID')}/kg`
           : '',
         result.moqResult?.roundedMoq
-          ? `   • MOQ      : ${result.moqResult.roundedMoq.toLocaleString('id-ID')} pcs`
+          ? `   • MOQ      : ${result.moqResult.roundedMoq.toLocaleString('id-ID')}`
           : '',
         `----------------------------------------`
       );
@@ -512,30 +842,152 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
             <span className="hidden sm:inline text-[11px]">Contoh</span>
           </button>
 
-          {/* View Mode Toggle for Tablet/Desktop */}
-          <div className="hidden lg:flex items-center rounded-md border border-black/8 dark:border-white/10 p-0.5 bg-[#1C1B1A]/5 dark:bg-white/5 text-[11px]">
+          {/* Custom Column Visibility & Order Filter */}
+          <div className="relative hidden md:block" ref={columnMenuRef}>
             <button
               type="button"
-              onClick={() => setViewMode('adaptive')}
-              className={`px-2 py-1 rounded-xs transition-colors cursor-pointer ${
-                viewMode === 'adaptive'
-                  ? 'bg-white dark:bg-[#22201E] text-[#1C1B1A] dark:text-white font-semibold shadow-2xs'
-                  : 'text-neutral-500'
+              onClick={() => setColumnMenuOpen((prev) => !prev)}
+              aria-expanded={columnMenuOpen}
+              aria-haspopup="menu"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                columnMenuOpen ||
+                visibleColCount < BATCH_COLUMNS_META.length ||
+                isCustomColumnOrder
+                  ? 'bg-[#C65D3B]/10 border-[#C65D3B]/35 text-[#C65D3B]'
+                  : 'bg-[#1C1B1A]/6 dark:bg-white/8 hover:bg-[#1C1B1A]/10 dark:hover:bg-white/12 text-[#1C1B1A] dark:text-[#F2EFE9] border-black/8 dark:border-white/10'
               }`}
+              title="Atur tampilkan, sembunyikan, dan urutan posisi kolom tabel"
             >
-              Adaptif
+              <Columns3 className="w-3.5 h-3.5" />
+              <span>
+                Kolom
+                {visibleColCount < BATCH_COLUMNS_META.length
+                  ? ` (${visibleColCount}/${BATCH_COLUMNS_META.length})`
+                  : ''}
+              </span>
             </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('table')}
-              className={`px-2 py-1 rounded-xs transition-colors cursor-pointer ${
-                viewMode === 'table'
-                  ? 'bg-white dark:bg-[#22201E] text-[#1C1B1A] dark:text-white font-semibold shadow-2xs'
-                  : 'text-neutral-500'
-              }`}
-            >
-              Spreadsheet
-            </button>
+
+            {columnMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-full mt-1.5 w-64 rounded-lg bg-[#FFFFFF] dark:bg-[#1E1C1A] border border-black/12 dark:border-white/15 shadow-lg py-1.5 z-50"
+              >
+                <div className="px-3 py-1.5 flex items-center justify-between border-b border-black/6 dark:border-white/8">
+                  <span className="text-[11px] font-semibold text-[#1C1B1A] dark:text-[#F2EFE9]">
+                    Filter &amp; Urutan Kolom
+                  </span>
+                  {(visibleColCount < BATCH_COLUMNS_META.length || isCustomColumnOrder) && (
+                    <button
+                      type="button"
+                      onClick={resetColumnsToDefault}
+                      className="text-[11px] font-medium text-[#C65D3B] hover:underline cursor-pointer"
+                    >
+                      Reset Default
+                    </button>
+                  )}
+                </div>
+
+                <div className="py-1 max-h-80 overflow-y-auto custom-scrollbar">
+                  {columnOrder.map((colKey, idx) => {
+                    const checked = visibleColumns[colKey];
+                    const isLastRemaining = checked && visibleColCount <= 1;
+                    return (
+                      <div
+                        key={colKey}
+                        draggable
+                        onDragStart={(e) => {
+                          setDraggedCol(colKey);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', colKey);
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (!draggedCol || draggedCol === colKey) return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const pos = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                          setDropTarget({ key: colKey, position: pos });
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (draggedCol && draggedCol !== colKey && dropTarget) {
+                            reorderColumns(draggedCol, colKey, dropTarget.position);
+                          }
+                          setDraggedCol(null);
+                          setDropTarget(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedCol(null);
+                          setDropTarget(null);
+                        }}
+                        className={`px-2.5 py-1.5 text-xs flex items-center justify-between gap-1.5 hover:bg-black/4 dark:hover:bg-white/6 transition-colors ${
+                          draggedCol === colKey ? 'opacity-45' : ''
+                        } ${
+                          dropTarget?.key === colKey && dropTarget.position === 'before'
+                            ? 'border-t-2 border-t-[#C65D3B]'
+                            : dropTarget?.key === colKey && dropTarget.position === 'after'
+                            ? 'border-b-2 border-b-[#C65D3B]'
+                            : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          <GripVertical className="w-3.5 h-3.5 text-neutral-400 shrink-0 cursor-grab active:cursor-grabbing" />
+                          <button
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={checked}
+                            disabled={isLastRemaining}
+                            onClick={() => toggleColumnVisibility(colKey)}
+                            className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                          >
+                            <span
+                              className={`w-4 h-4 rounded-xs border flex items-center justify-center shrink-0 transition-colors ${
+                                checked
+                                  ? 'bg-[#C65D3B] border-[#C65D3B] text-white'
+                                  : 'border-black/20 dark:border-white/25 bg-transparent'
+                              }`}
+                            >
+                              {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                            </span>
+                            <span
+                              className={`truncate ${
+                                checked
+                                  ? 'text-[#1C1B1A] dark:text-[#F2EFE9] font-medium'
+                                  : 'text-neutral-400 dark:text-neutral-500'
+                              }`}
+                            >
+                              {BATCH_COLUMN_LABEL_MAP[colKey]}
+                            </span>
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveColumnByStep(colKey, -1)}
+                            title="Geser ke kiri"
+                            aria-label={`Geser kolom ${BATCH_COLUMN_LABEL_MAP[colKey]} ke kiri`}
+                            className="p-0.5 rounded-xs text-neutral-400 hover:text-[#1C1B1A] dark:hover:text-white hover:bg-black/6 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === columnOrder.length - 1}
+                            onClick={() => moveColumnByStep(colKey, 1)}
+                            title="Geser ke kanan"
+                            aria-label={`Geser kolom ${BATCH_COLUMN_LABEL_MAP[colKey]} ke kanan`}
+                            className="p-0.5 rounded-xs text-neutral-400 hover:text-[#1C1B1A] dark:hover:text-white hover:bg-black/6 dark:hover:bg-white/10 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -561,9 +1013,9 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            {/* Quick Chips (Same preset list as Kalkulator Utama) */}
+            {/* Quick Chips (Ringkas: -5%, -2.5%, 0%, +5%, +7.5%) */}
             <div className="flex flex-wrap items-center gap-1 bg-black/4 dark:bg-white/6 p-0.5 rounded-md border border-black/6 dark:border-white/8 text-[11px] font-mono">
-              {[-10, -5, -2.5, 0, 5, 7.5, 9, 13].map((pct) => (
+              {[-5, -2.5, 0, 5, 7.5].map((pct) => (
                 <button
                   key={pct}
                   type="button"
@@ -668,8 +1120,8 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       </div>
 
       {/* ========================================================= */}
-      {/* 3. ULTRA RESPONSIVE DESKTOP SPREADSHEET TABLE             */}
-      {/* Visible on md/lg screens when table mode or adaptive wide */}
+      {/* 3. ULTRA-WIDE EXCEL-STYLE DESKTOP SPREADSHEET TABLE       */}
+      {/* Full arrow navigation + drag-and-drop column reordering   */}
       {/* ========================================================= */}
       <div className="hidden md:block">
         <div className="rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 shadow-2xs overflow-hidden">
@@ -677,44 +1129,139 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-[#F4F2EE] dark:bg-[#201D1A] border-b border-black/8 dark:border-white/10 text-[10.5px] font-mono text-neutral-600 dark:text-neutral-300">
-                  <th className="py-2.5 px-2 text-center w-9 border-r border-black/6 dark:border-white/6">#</th>
-                  <th className="py-2.5 px-2 min-w-[85px] w-[85px] border-r border-black/6 dark:border-white/6 text-center">
-                    Flute
+                  <th className="py-2.5 px-2 text-center w-9 border-r border-black/6 dark:border-white/6 select-none">
+                    #
                   </th>
-                  <th className="py-2.5 px-2.5 min-w-[370px] w-[370px] border-r border-black/6 dark:border-white/6">
-                    Susunan Layer (Substance)
-                  </th>
-                  <th className="py-2.5 px-2 min-w-[130px] border-r border-black/6 dark:border-white/6 text-center">
-                    Dimensi (mm)
-                  </th>
-                  {/* MOQ moved right beside Dimensi */}
-                  <th className="py-2.5 px-2 min-w-[80px] border-r border-black/6 dark:border-white/6 text-center">
-                    MOQ
-                  </th>
-                  {/* Highlight Column: Harga/Pcs moved right beside MOQ */}
-                  <th className="py-2.5 px-3 min-w-[125px] border-r border-black/6 dark:border-white/6 text-right bg-[#C65D3B]/10 dark:bg-[#C65D3B]/20 font-bold text-[#C65D3B]">
-                    HARGA / PCS
-                  </th>
-                  <th className="py-2.5 px-2 min-w-[80px] border-r border-black/6 dark:border-white/6 text-right">
-                    Luas (M²)
-                  </th>
-                  <th className="py-2.5 px-2 min-w-[85px] border-r border-black/6 dark:border-white/6 text-center">
-                    Modifier %
-                  </th>
-                  <th className="py-2.5 px-2 min-w-[95px] border-r border-black/6 dark:border-white/6 text-right">
-                    Harga / M²
-                  </th>
-                  <th className="py-2.5 px-2 min-w-[90px] border-r border-black/6 dark:border-white/6 text-right">
-                    Berat / Pcs
-                  </th>
-                  <th className="py-2.5 px-2 min-w-[90px] border-r border-black/6 dark:border-white/6 text-right">
-                    Rp / Kg
-                  </th>
-                  <th className="py-2.5 px-2 text-center w-24">Aksi</th>
+                  {orderedVisibleColumns.map((colKey, colIdx) => {
+                    const isLastCol = colIdx === orderedVisibleColumns.length - 1;
+                    const isDragging = draggedCol === colKey;
+                    const dropLeft =
+                      dropTarget?.key === colKey && dropTarget.position === 'before';
+                    const dropRight =
+                      dropTarget?.key === colKey && dropTarget.position === 'after';
+
+                    const colHeaderConfig: Record<
+                      BatchColumnKey,
+                      { label: string; className: string; justify: string }
+                    > = {
+                      flute: {
+                        label: 'Flute',
+                        className: 'min-w-[76px] w-[78px] px-1.5 text-center',
+                        justify: 'justify-center',
+                      },
+                      layers: {
+                        label: 'Susunan Layer (Substance)',
+                        className: 'min-w-[330px] w-[340px] px-2 text-left',
+                        justify: 'justify-start',
+                      },
+                      dimensions: {
+                        label: 'Dimensi (mm)',
+                        className: 'min-w-[134px] px-2 text-center',
+                        justify: 'justify-center',
+                      },
+                      moq: {
+                        label: 'MOQ',
+                        className: 'min-w-[64px] px-2 text-center',
+                        justify: 'justify-center',
+                      },
+                      hargaPcs: {
+                        label: 'HARGA / PCS',
+                        className:
+                          'min-w-[116px] px-2.5 text-right bg-[#C65D3B]/10 dark:bg-[#C65D3B]/20 font-bold text-[#C65D3B]',
+                        justify: 'justify-end',
+                      },
+                      modifier: {
+                        label: 'Modifier %',
+                        className: 'min-w-[78px] px-2 text-center',
+                        justify: 'justify-center',
+                      },
+                      hargaM2: {
+                        label: 'Harga / M²',
+                        className: 'min-w-[92px] px-2 text-right',
+                        justify: 'justify-end',
+                      },
+                      beratPcs: {
+                        label: 'Berat / Pcs',
+                        className: 'min-w-[88px] px-2 text-right',
+                        justify: 'justify-end',
+                      },
+                      rpPerKg: {
+                        label: 'Rp / Kg',
+                        className: 'min-w-[88px] px-2 text-right',
+                        justify: 'justify-end',
+                      },
+                      actions: {
+                        label: 'Aksi',
+                        className: 'w-[84px] px-2 text-center',
+                        justify: 'justify-center',
+                      },
+                    };
+
+                    const cfg = colHeaderConfig[colKey];
+
+                    return (
+                      <th
+                        key={colKey}
+                        draggable
+                        onDragStart={(e) => {
+                          setDraggedCol(colKey);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', colKey);
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (!draggedCol || draggedCol === colKey) return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const pos =
+                            e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+                          if (
+                            dropTarget?.key !== colKey ||
+                            dropTarget?.position !== pos
+                          ) {
+                            setDropTarget({ key: colKey, position: pos });
+                          }
+                        }}
+                        onDragLeave={(e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                            setDropTarget((prev) =>
+                              prev?.key === colKey ? null : prev
+                            );
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (draggedCol && draggedCol !== colKey) {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const pos =
+                              e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+                            reorderColumns(draggedCol, colKey, pos);
+                          }
+                          setDraggedCol(null);
+                          setDropTarget(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedCol(null);
+                          setDropTarget(null);
+                        }}
+                        title="Tarik header kolom ke kiri/kanan untuk mengubah posisi kolom"
+                        className={`py-2.5 select-none cursor-grab active:cursor-grabbing group/th transition-opacity ${
+                          !isLastCol ? 'border-r border-black/6 dark:border-white/6' : ''
+                        } ${cfg.className} ${isDragging ? 'opacity-40' : ''} ${
+                          dropLeft ? 'shadow-[inset_3px_0_0_0_#C65D3B]' : ''
+                        } ${dropRight ? 'shadow-[inset_-3px_0_0_0_#C65D3B]' : ''}`}
+                      >
+                        <div className={`inline-flex items-center gap-1 ${cfg.justify}`}>
+                          <GripVertical className="w-3 h-3 shrink-0 opacity-0 group-hover/th:opacity-55 transition-opacity" />
+                          <span>{cfg.label}</span>
+                        </div>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-black/6 dark:divide-white/6 font-mono text-[11.5px]">
-                {calculatedRows.map(({ rowNumber, item, pricingInput, result }) => {
+              <tbody className="divide-y divide-black/6 dark:divide-white/6 font-mono text-[11.5px] tabular-nums">
+                {calculatedRows.map(({ rowNumber, item, pricingInput, result }, rowIdx) => {
                   const isDw = item.flute === 'CB/F';
                   const modColorClass = getModifierColorClass(result.totalAdditiveModifierPercent);
                   const modSign = result.totalAdditiveModifierPercent > 0 ? '+' : '';
@@ -725,256 +1272,307 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                       className="hover:bg-[#F8F7F5] dark:hover:bg-[#1A1816] transition-colors group"
                     >
                       {/* Row No */}
-                      <td className="py-2 px-2 text-center text-neutral-400 border-r border-black/6 dark:border-white/6 font-bold text-[10px]">
+                      <td className="py-1.5 px-2 text-center text-neutral-400 border-r border-black/6 dark:border-white/6 font-bold text-[10px]">
                         {rowNumber}
                       </td>
 
-                      {/* Flute Selector */}
-                      <td className="py-2 px-1.5 border-r border-black/6 dark:border-white/6 text-center w-[85px]">
-                        <select
-                          value={item.flute}
-                          onChange={(e) =>
-                            handleUpdateField(item.id, 'flute', e.target.value as FluteType)
-                          }
-                          aria-label="Pilih tipe flute karton"
-                          className="w-full px-1.5 py-1 rounded-xs bg-black/4 dark:bg-white/6 border border-black/8 dark:border-white/10 text-center font-bold text-[#1C1B1A] dark:text-[#F2EFE9] text-xs cursor-pointer focus:border-[#C65D3B] outline-hidden"
-                        >
-                          {FLUTE_OPTIONS.map((f) => (
-                            <option key={f.id} value={f.id} className="dark:bg-[#1C1B1A]">
-                              {f.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
+                      {orderedVisibleColumns.map((colKey, colIdx) => {
+                        const borderClass =
+                          colIdx < orderedVisibleColumns.length - 1
+                            ? 'border-r border-black/6 dark:border-white/6'
+                            : '';
 
-                      {/* Layers Selector (Top, Flute1, Mid, Flute2, Bot) */}
-                      <td className="py-2 px-2 border-r border-black/6 dark:border-white/6 w-[370px]">
-                        <div className="flex items-center gap-1 justify-start">
-                          {/* Top Layer */}
-                          <select
-                            value={item.topLayer}
-                            onChange={(e) =>
-                              handleUpdateField(
-                                item.id,
-                                'topLayer',
-                                e.target.value as OuterLayerMaterial
-                              )
-                            }
-                            aria-label="Pilih material Top Liner"
-                            className={`${isDw ? 'w-[66px]' : 'w-[110px]'} px-1 py-1 rounded-xs bg-black/4 dark:bg-white/6 border border-black/10 dark:border-white/12 text-[11px] font-mono font-bold text-[#1C1B1A] dark:text-[#F2EFE9] text-center cursor-pointer`}
-                            title="Top Layer"
-                          >
-                            {OUTER_LAYER_OPTIONS.map((o) => (
-                              <option key={o.id} value={o.id} className="dark:bg-[#1C1B1A]">
-                                {o.name}
-                              </option>
-                            ))}
-                          </select>
+                        switch (colKey) {
+                          case 'flute':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-1.5 ${borderClass} text-center w-[78px]`}
+                              >
+                                <ExcelSelectCell
+                                  value={item.flute}
+                                  options={FLUTE_OPTIONS}
+                                  onChange={(val) =>
+                                    handleUpdateField(item.id, 'flute', val as FluteType)
+                                  }
+                                  onNavigate={(dir) => handleNavigateGrid(rowIdx, 'flute', dir)}
+                                  registerRef={registerCellRef(rowIdx, 'flute')}
+                                  ariaLabel="Pilih tipe flute karton"
+                                  title="Flute · ← → ↑ ↓ pindah sel · Ketik B/C/E/CB atau Enter untuk pilih"
+                                  className="w-full"
+                                />
+                              </td>
+                            );
 
-                          {/* Flute 1 (CB/F only) */}
-                          {isDw && (
-                            <select
-                              value={item.flute1Layer || 'M125'}
-                              onChange={(e) =>
-                                handleUpdateField(
-                                  item.id,
-                                  'flute1Layer',
-                                  e.target.value as MidLayerMaterial
-                                )
-                              }
-                              aria-label="Pilih material Flute 1"
-                              className="w-[66px] px-1 py-1 rounded-xs bg-[#C65D3B]/10 dark:bg-[#C65D3B]/20 border border-[#C65D3B]/35 text-[11px] font-mono text-[#C65D3B] font-bold text-center cursor-pointer"
-                              title="Flute 1 Layer"
-                            >
-                              {MID_LAYER_OPTIONS.map((m) => (
-                                <option key={m.id} value={m.id} className="dark:bg-[#1C1B1A]">
-                                  {m.name}
-                                </option>
-                              ))}
-                            </select>
-                          )}
+                          case 'layers':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-2 ${borderClass} w-[340px]`}
+                              >
+                                <div className="flex items-center gap-1 justify-start">
+                                  <ExcelSelectCell
+                                    value={item.topLayer}
+                                    options={OUTER_LAYER_OPTIONS}
+                                    onChange={(val) =>
+                                      handleUpdateField(
+                                        item.id,
+                                        'topLayer',
+                                        val as OuterLayerMaterial
+                                      )
+                                    }
+                                    onNavigate={(dir) =>
+                                      handleNavigateGrid(rowIdx, 'topLayer', dir)
+                                    }
+                                    registerRef={registerCellRef(rowIdx, 'topLayer')}
+                                    ariaLabel="Pilih material Top Liner"
+                                    title="Top Layer · Ketik langsung (mis. K150) atau Enter untuk pilih"
+                                    className={isDw ? 'w-[60px]' : 'w-[104px]'}
+                                  />
 
-                          {/* Mid Layer */}
-                          <select
-                            value={item.midLayer}
-                            onChange={(e) =>
-                              handleUpdateField(
-                                item.id,
-                                'midLayer',
-                                e.target.value as MidLayerMaterial
-                              )
-                            }
-                            aria-label="Pilih material Middle Layer"
-                            className={`${isDw ? 'w-[66px]' : 'w-[110px]'} px-1 py-1 rounded-xs bg-black/4 dark:bg-white/6 border border-black/10 dark:border-white/12 text-[11px] font-mono font-bold text-[#1C1B1A] dark:text-[#F2EFE9] text-center cursor-pointer`}
-                            title="Middle Layer"
-                          >
-                            {MID_LAYER_OPTIONS.map((m) => (
-                              <option key={m.id} value={m.id} className="dark:bg-[#1C1B1A]">
-                                {m.name}
-                              </option>
-                            ))}
-                          </select>
+                                  {isDw && (
+                                    <ExcelSelectCell
+                                      value={item.flute1Layer || 'M125'}
+                                      options={MID_LAYER_OPTIONS}
+                                      onChange={(val) =>
+                                        handleUpdateField(
+                                          item.id,
+                                          'flute1Layer',
+                                          val as MidLayerMaterial
+                                        )
+                                      }
+                                      onNavigate={(dir) =>
+                                        handleNavigateGrid(rowIdx, 'flute1Layer', dir)
+                                      }
+                                      registerRef={registerCellRef(rowIdx, 'flute1Layer')}
+                                      ariaLabel="Pilih material Flute 1"
+                                      title="Flute 1 Layer · Ketik langsung (mis. M125) atau Enter untuk pilih"
+                                      accent={true}
+                                      className="w-[60px]"
+                                    />
+                                  )}
 
-                          {/* Flute 2 (CB/F only) */}
-                          {isDw && (
-                            <select
-                              value={item.flute2Layer || 'M125'}
-                              onChange={(e) =>
-                                handleUpdateField(
-                                  item.id,
-                                  'flute2Layer',
-                                  e.target.value as MidLayerMaterial
-                                )
-                              }
-                              aria-label="Pilih material Flute 2"
-                              className="w-[66px] px-1 py-1 rounded-xs bg-[#C65D3B]/10 dark:bg-[#C65D3B]/20 border border-[#C65D3B]/35 text-[11px] font-mono text-[#C65D3B] font-bold text-center cursor-pointer"
-                              title="Flute 2 Layer"
-                            >
-                              {MID_LAYER_OPTIONS.map((m) => (
-                                <option key={m.id} value={m.id} className="dark:bg-[#1C1B1A]">
-                                  {m.name}
-                                </option>
-                              ))}
-                            </select>
-                          )}
+                                  <ExcelSelectCell
+                                    value={item.midLayer}
+                                    options={MID_LAYER_OPTIONS}
+                                    onChange={(val) =>
+                                      handleUpdateField(
+                                        item.id,
+                                        'midLayer',
+                                        val as MidLayerMaterial
+                                      )
+                                    }
+                                    onNavigate={(dir) =>
+                                      handleNavigateGrid(rowIdx, 'midLayer', dir)
+                                    }
+                                    registerRef={registerCellRef(rowIdx, 'midLayer')}
+                                    ariaLabel="Pilih material Middle Layer"
+                                    title="Middle Layer · Ketik langsung (mis. M150) atau Enter untuk pilih"
+                                    className={isDw ? 'w-[60px]' : 'w-[104px]'}
+                                  />
 
-                          {/* Bottom Layer */}
-                          <select
-                            value={item.botLayer}
-                            onChange={(e) =>
-                              handleUpdateField(
-                                item.id,
-                                'botLayer',
-                                e.target.value as OuterLayerMaterial
-                              )
-                            }
-                            aria-label="Pilih material Bottom Liner"
-                            className={`${isDw ? 'w-[66px]' : 'w-[110px]'} px-1 py-1 rounded-xs bg-black/4 dark:bg-white/6 border border-black/10 dark:border-white/12 text-[11px] font-mono font-bold text-[#1C1B1A] dark:text-[#F2EFE9] text-center cursor-pointer`}
-                            title="Bottom Layer"
-                          >
-                            {OUTER_LAYER_OPTIONS.map((o) => (
-                              <option key={o.id} value={o.id} className="dark:bg-[#1C1B1A]">
-                                {o.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </td>
+                                  {isDw && (
+                                    <ExcelSelectCell
+                                      value={item.flute2Layer || 'M125'}
+                                      options={MID_LAYER_OPTIONS}
+                                      onChange={(val) =>
+                                        handleUpdateField(
+                                          item.id,
+                                          'flute2Layer',
+                                          val as MidLayerMaterial
+                                        )
+                                      }
+                                      onNavigate={(dir) =>
+                                        handleNavigateGrid(rowIdx, 'flute2Layer', dir)
+                                      }
+                                      registerRef={registerCellRef(rowIdx, 'flute2Layer')}
+                                      ariaLabel="Pilih material Flute 2"
+                                      title="Flute 2 Layer · Ketik langsung (mis. M125) atau Enter untuk pilih"
+                                      accent={true}
+                                      className="w-[60px]"
+                                    />
+                                  )}
 
-                      {/* Dimensions P x L (mm) */}
-                      <td className="py-2 px-2 border-r border-black/6 dark:border-white/6 text-center">
-                        <div className="flex items-center justify-center gap-1">
-                          <input
-                            type="number"
-                            value={item.sheetLengthMm || ''}
-                            onChange={(e) =>
-                              handleUpdateField(
-                                item.id,
-                                'sheetLengthMm',
-                                Math.max(0, Number(e.target.value))
-                              )
-                            }
-                            aria-label="Panjang sheet dalam milimeter"
-                            className="w-14 px-1 py-0.5 text-center rounded-xs bg-black/4 dark:bg-white/6 border border-black/8 dark:border-white/10 text-[11px] font-mono font-bold text-[#1C1B1A] dark:text-[#F2EFE9] outline-hidden"
-                            placeholder="P"
-                          />
-                          <span className="text-neutral-400 text-[10px]">×</span>
-                          <input
-                            type="number"
-                            value={item.sheetWidthMm || ''}
-                            onChange={(e) =>
-                              handleUpdateField(
-                                item.id,
-                                'sheetWidthMm',
-                                Math.max(0, Number(e.target.value))
-                              )
-                            }
-                            aria-label="Lebar sheet dalam milimeter"
-                            className="w-14 px-1 py-0.5 text-center rounded-xs bg-black/4 dark:bg-white/6 border border-black/8 dark:border-white/10 text-[11px] font-mono font-bold text-[#1C1B1A] dark:text-[#F2EFE9] outline-hidden"
-                            placeholder="L"
-                          />
-                        </div>
-                      </td>
+                                  <ExcelSelectCell
+                                    value={item.botLayer}
+                                    options={OUTER_LAYER_OPTIONS}
+                                    onChange={(val) =>
+                                      handleUpdateField(
+                                        item.id,
+                                        'botLayer',
+                                        val as OuterLayerMaterial
+                                      )
+                                    }
+                                    onNavigate={(dir) =>
+                                      handleNavigateGrid(rowIdx, 'botLayer', dir)
+                                    }
+                                    registerRef={registerCellRef(rowIdx, 'botLayer')}
+                                    ariaLabel="Pilih material Bottom Liner"
+                                    title="Bottom Layer · Ketik langsung (mis. K200) atau Enter untuk pilih"
+                                    className={isDw ? 'w-[60px]' : 'w-[104px]'}
+                                  />
+                                </div>
+                              </td>
+                            );
 
-                      {/* MOQ (disamping kanan Dimensi) */}
-                      <td className="py-2 px-2 text-center border-r border-black/6 dark:border-white/6 text-neutral-700 dark:text-neutral-300 font-semibold font-mono text-[11px]">
-                        {result.moqResult?.roundedMoq
-                          ? `${result.moqResult.roundedMoq.toLocaleString('id-ID')} pcs`
-                          : '-'}
-                      </td>
+                          case 'dimensions':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-1.5 ${borderClass} text-center`}
+                              >
+                                <div className="flex items-center justify-center gap-1">
+                                  <ExcelNumberCell
+                                    value={item.sheetLengthMm}
+                                    onChange={(num) =>
+                                      handleUpdateField(item.id, 'sheetLengthMm', num)
+                                    }
+                                    onNavigate={(dir) =>
+                                      handleNavigateGrid(rowIdx, 'sheetLengthMm', dir)
+                                    }
+                                    registerRef={registerCellRef(rowIdx, 'sheetLengthMm')}
+                                    ariaLabel="Panjang sheet dalam milimeter"
+                                    placeholder="P"
+                                    className="w-[56px]"
+                                  />
+                                  <span className="text-neutral-400 text-[10px] select-none">
+                                    ×
+                                  </span>
+                                  <ExcelNumberCell
+                                    value={item.sheetWidthMm}
+                                    onChange={(num) =>
+                                      handleUpdateField(item.id, 'sheetWidthMm', num)
+                                    }
+                                    onNavigate={(dir) =>
+                                      handleNavigateGrid(rowIdx, 'sheetWidthMm', dir)
+                                    }
+                                    registerRef={registerCellRef(rowIdx, 'sheetWidthMm')}
+                                    ariaLabel="Lebar sheet dalam milimeter"
+                                    placeholder="L"
+                                    className="w-[56px]"
+                                  />
+                                </div>
+                              </td>
+                            );
 
-                      {/* HARGA / PCS (PROMINENT HIGHLIGHT - disamping MOQ) */}
-                      <td className="py-2 px-3 text-right border-r border-black/6 dark:border-white/6 bg-[#C65D3B]/8 dark:bg-[#C65D3B]/15">
-                        <span className="text-xs sm:text-sm font-extrabold text-[#C65D3B] tracking-tight">
-                          {result.hargaPerSheetRp !== undefined
-                            ? formatRupiah(result.hargaPerSheetRp)
-                            : '-'}
-                        </span>
-                      </td>
+                          case 'moq':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-2 text-center ${borderClass} text-neutral-700 dark:text-neutral-300 font-semibold font-mono text-[11.5px]`}
+                              >
+                                {result.moqResult?.roundedMoq
+                                  ? result.moqResult.roundedMoq.toLocaleString('id-ID')
+                                  : '-'}
+                              </td>
+                            );
 
-                      {/* Area (M²) */}
-                      <td className="py-2 px-2 text-right border-r border-black/6 dark:border-white/6 font-semibold text-neutral-700 dark:text-neutral-300">
-                        {result.areaPerSheetM2 ? result.areaPerSheetM2.toFixed(5) : '-'}
-                      </td>
+                          case 'hargaPcs':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-2.5 text-right ${borderClass} bg-[#C65D3B]/8 dark:bg-[#C65D3B]/15 whitespace-nowrap`}
+                              >
+                                <span className="text-xs sm:text-[13px] font-extrabold text-[#C65D3B] tracking-tight">
+                                  {result.hargaPerSheetRp !== undefined
+                                    ? formatRupiah(result.hargaPerSheetRp)
+                                    : '-'}
+                                </span>
+                              </td>
+                            );
 
-                      {/* Modifier % */}
-                      <td className="py-2 px-2 text-center border-r border-black/6 dark:border-white/6">
-                        <span className={`px-1.5 py-0.5 rounded-xs text-[11px] ${modColorClass}`}>
-                          {modSign}
-                          {result.totalAdditiveModifierPercent}%
-                        </span>
-                      </td>
+                          case 'modifier':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-2 text-center ${borderClass} whitespace-nowrap`}
+                              >
+                                <span
+                                  className={`px-1 py-0.5 rounded-xs text-[11px] ${modColorClass}`}
+                                >
+                                  {modSign}
+                                  {result.totalAdditiveModifierPercent}%
+                                </span>
+                              </td>
+                            );
 
-                      {/* Harga / M² */}
-                      <td className="py-2 px-2 text-right border-r border-black/6 dark:border-white/6 font-medium text-neutral-800 dark:text-neutral-200">
-                        {formatRupiah(result.hargaBersihPerM2)}
-                      </td>
+                          case 'hargaM2':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-2 text-right ${borderClass} font-medium text-neutral-800 dark:text-neutral-200 whitespace-nowrap`}
+                              >
+                                {formatRupiah(result.hargaBersihPerM2)}
+                              </td>
+                            );
 
-                      {/* Berat / Pcs */}
-                      <td className="py-2 px-2 text-right border-r border-black/6 dark:border-white/6 text-neutral-700 dark:text-neutral-300">
-                        {result.weightResult && result.weightResult.beratPerPcsGram > 0
-                          ? `${result.weightResult.beratPerPcsGram.toLocaleString('id-ID', { maximumFractionDigits: 1 })} g`
-                          : '-'}
-                      </td>
+                          case 'beratPcs':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-2 text-right ${borderClass} text-neutral-700 dark:text-neutral-300 whitespace-nowrap`}
+                              >
+                                {result.weightResult && result.weightResult.beratPerPcsKg > 0
+                                  ? formatWeightKg(result.weightResult.beratPerPcsKg)
+                                  : '-'}
+                              </td>
+                            );
 
-                      {/* Rp / Kg */}
-                      <td className="py-2 px-2 text-right border-r border-black/6 dark:border-white/6 font-semibold text-[#C65D3B]">
-                        {result.weightResult && result.weightResult.rpPerKg > 0
-                          ? `Rp ${result.weightResult.rpPerKg.toLocaleString('id-ID')}`
-                          : '-'}
-                      </td>
+                          case 'rpPerKg':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-2 text-right ${borderClass} font-semibold text-[#C65D3B] whitespace-nowrap`}
+                              >
+                                {result.weightResult && result.weightResult.rpPerKg > 0
+                                  ? `Rp ${result.weightResult.rpPerKg.toLocaleString('id-ID')}`
+                                  : '-'}
+                              </td>
+                            );
 
-                      {/* Actions */}
-                      <td className="py-2 px-2 text-center">
-                        <div className="flex items-center justify-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenInSingleCalculator(pricingInput, item.name, selectedCustomerId)
-                            }
-                            className="p-1 rounded-xs text-neutral-500 hover:text-[#C65D3B] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
-                            title="Buka rincian lengkap di Kalkulator Utama"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDuplicateRow(item.id)}
-                            className="p-1 rounded-xs text-neutral-500 hover:text-[#1C1B1A] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
-                            title="Duplikat baris ini"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteRow(item.id)}
-                            className="p-1 rounded-xs text-neutral-400 hover:text-rose-600 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
-                            title="Hapus baris"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
+                          case 'actions':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-1.5 ${borderClass} text-center`}
+                              >
+                                <div className="flex items-center justify-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenInSingleCalculator(
+                                        pricingInput,
+                                        item.name,
+                                        selectedCustomerId
+                                      )
+                                    }
+                                    className="p-1 rounded-xs text-neutral-500 hover:text-[#C65D3B] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                                    title="Buka rincian lengkap di Kalkulator Utama"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDuplicateRow(item.id)}
+                                    className="p-1 rounded-xs text-neutral-500 hover:text-[#1C1B1A] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                                    title="Duplikat baris ini"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={items.length <= 1}
+                                    onClick={() => handleDeleteRow(item.id)}
+                                    className="p-1 rounded-xs text-neutral-400 hover:text-rose-600 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                    title="Hapus baris"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            );
+                        }
+                      })}
                     </tr>
                   );
                 })}
@@ -1159,10 +1757,10 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                 </div>
               </div>
 
-              {/* Merged Dimensions & Sheet Area Row */}
+              {/* Merged Dimensions Row */}
               <div className="flex items-center justify-between gap-2 p-2 rounded-md bg-[#F8F7F5] dark:bg-[#1A1816] text-xs font-mono">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[10px] text-neutral-500">Ukuran:</span>
+                  <span className="text-[10px] text-neutral-500">Ukuran (mm):</span>
                   <input
                     type="number"
                     value={item.sheetLengthMm || ''}
@@ -1194,19 +1792,21 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                   />
                 </div>
                 <div className="text-right">
-                  <span className="text-[10px] text-neutral-400 block">Luas:</span>
+                  <span className="text-[10px] text-neutral-400 block">Berat/Pcs:</span>
                   <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9]">
-                    {result.areaPerSheetM2 ? `${result.areaPerSheetM2.toFixed(5)} M²` : '-'}
+                    {result.weightResult && result.weightResult.beratPerPcsKg > 0
+                      ? formatWeightKg(result.weightResult.beratPerPcsKg)
+                      : '-'}
                   </span>
                 </div>
               </div>
 
               {/* Merged Prominent Output Box (HARGA/PCS, MODIFIER, RP/KG, MOQ) */}
-              <div className="p-2.5 rounded-md bg-[#C65D3B]/10 dark:bg-[#C65D3B]/20 border-l-[3.5px] border-[#C65D3B] space-y-1.5">
+              <div className="p-2.5 rounded-md bg-[#C65D3B]/10 dark:bg-[#C65D3B]/20 border border-[#C65D3B]/25 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <div>
-                    <span className="text-[10px] text-neutral-500 uppercase tracking-wider font-semibold block">
-                      Harga/Pcs
+                    <span className="text-[10px] text-neutral-500 font-semibold block">
+                      Harga / Pcs
                     </span>
                     <span className="text-base sm:text-lg font-black font-mono text-[#C65D3B] tabular-nums">
                       {result.hargaPerSheetRp !== undefined
@@ -1246,7 +1846,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                     <span className="text-neutral-500 text-[9.5px] block">MOQ:</span>
                     <span className="font-semibold text-neutral-800 dark:text-neutral-200">
                       {result.moqResult?.roundedMoq
-                        ? `${result.moqResult.roundedMoq.toLocaleString('id-ID')} pcs`
+                        ? result.moqResult.roundedMoq.toLocaleString('id-ID')
                         : '-'}
                     </span>
                   </div>
@@ -1254,12 +1854,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
               </div>
 
               {/* Row Action Footer */}
-              <div className="pt-1 flex items-center justify-between">
-                <div className="text-[10px] text-neutral-500 font-mono">
-                  {result.weightResult && result.weightResult.beratPerPcsGram > 0
-                    ? `Berat: ${result.weightResult.beratPerPcsGram.toLocaleString('id-ID', { maximumFractionDigits: 1 })} g`
-                    : ''}
-                </div>
+              <div className="pt-1 flex items-center justify-end">
                 <button
                   type="button"
                   onClick={() =>
@@ -1277,13 +1872,16 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       </div>
 
       {/* ========================================================= */}
-      {/* 5. Bottom Action                                          */}
+      {/* 5. Bottom Action & Minimal Keyboard Navigation Guide      */}
       {/* ========================================================= */}
-      <div className="flex items-center justify-end pt-1">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+        <p className="hidden md:block text-[11px] text-neutral-500 dark:text-neutral-400">
+          Navigasi Excel: ← → ↑ ↓ pindah sel · Ketik langsung untuk isi · Klik 2× / F2 revisi teks · Tarik header kolom untuk geser posisi
+        </p>
         <button
           type="button"
           onClick={handleAddRow}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#C65D3B] hover:bg-[#b04f30] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#C65D3B] hover:bg-[#b04f30] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer self-end sm:self-auto"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>Tambah Baris Baru</span>

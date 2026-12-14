@@ -861,6 +861,8 @@ export default function App() {
           className={
             activeTab === 'ai'
               ? 'flex-1 overflow-hidden p-2 sm:p-4 flex flex-col min-h-0'
+              : activeTab === 'batch'
+              ? 'flex-1 overflow-y-auto custom-scrollbar px-3 py-4 sm:px-5 lg:px-7'
               : 'flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-6'
           }
         >
@@ -868,6 +870,8 @@ export default function App() {
             className={
               activeTab === 'ai'
                 ? 'max-w-5xl w-full mx-auto flex-1 flex flex-col min-h-0'
+                : activeTab === 'batch'
+                ? 'max-w-[1680px] w-full mx-auto'
                 : 'max-w-5xl mx-auto'
             }
           >
@@ -1341,9 +1345,9 @@ export default function App() {
                           />
                         </div>
 
-                        {/* Quick Signed Presets (-10%, -5%, 0%, +5%, +9%, +13%) — 4 cols on mobile, 1 row on sm desktop */}
-                        <div className="grid grid-cols-4 sm:flex sm:items-center gap-1">
-                          {['-10', '-5', '-2.5', '0', '5', '7.5', '9', '13'].map((mVal) => {
+                        {/* Quick Signed Presets (-5%, -2.5%, 0%, +5%, +7.5%) */}
+                        <div className="grid grid-cols-5 sm:flex sm:items-center gap-1">
+                          {['-5', '-2.5', '0', '5', '7.5'].map((mVal) => {
                             const num = parseFloat(mVal);
                             const label = num > 0 ? `+${mVal}%` : `${mVal}%`;
                             const isSelected = marginStr === mVal;
