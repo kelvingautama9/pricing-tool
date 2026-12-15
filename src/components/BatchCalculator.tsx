@@ -52,10 +52,10 @@ const BATCH_COLUMNS_META: Array<{ key: BatchColumnKey; label: string }> = [
   { key: 'dimensions', label: 'Dimensi (mm)' },
   { key: 'moq', label: 'MOQ' },
   { key: 'hargaPcs', label: 'Harga / Pcs' },
-  { key: 'modifier', label: 'Modifier %' },
-  { key: 'hargaM2', label: 'Harga / M²' },
   { key: 'beratPcs', label: 'Berat / Pcs' },
   { key: 'rpPerKg', label: 'Rp / Kg' },
+  { key: 'modifier', label: 'Modifier %' },
+  { key: 'hargaM2', label: 'Harga / M²' },
   { key: 'actions', label: 'Aksi' },
 ];
 
@@ -71,15 +71,16 @@ const DEFAULT_VISIBLE_COLUMNS: Record<BatchColumnKey, boolean> = {
   dimensions: true,
   moq: true,
   hargaPcs: true,
-  modifier: true,
-  hargaM2: true,
   beratPcs: true,
   rpPerKg: true,
+  modifier: true,
+  hargaM2: true,
   actions: true,
 };
 
+const STORAGE_KEY_BATCH_ITEMS = 'mypak_batch_items_v2';
 const STORAGE_KEY_VISIBLE_COLS = 'mypak_batch_visible_cols_v1';
-const STORAGE_KEY_COL_ORDER = 'mypak_batch_col_order_v1';
+const STORAGE_KEY_COL_ORDER = 'mypak_batch_col_order_v2';
 
 type EditableCellColKey =
   | 'flute'
@@ -109,6 +110,42 @@ export interface BatchRowItem {
   marginPercent: number;
   quantityPcs?: number;
 }
+
+const DEFAULT_INITIAL_ITEMS: BatchRowItem[] = [
+  {
+    id: 'batch-1',
+    name: 'Item 1',
+    flute: 'B/F',
+    topLayer: 'K125',
+    midLayer: 'M125',
+    botLayer: 'M125',
+    sheetLengthMm: 0,
+    sheetWidthMm: 0,
+    marginPercent: 0,
+  },
+  {
+    id: 'batch-2',
+    name: 'Item 2',
+    flute: 'B/F',
+    topLayer: 'K125',
+    midLayer: 'M125',
+    botLayer: 'M125',
+    sheetLengthMm: 0,
+    sheetWidthMm: 0,
+    marginPercent: 0,
+  },
+  {
+    id: 'batch-3',
+    name: 'Item 3',
+    flute: 'B/F',
+    topLayer: 'K125',
+    midLayer: 'M125',
+    botLayer: 'M125',
+    sheetLengthMm: 0,
+    sheetWidthMm: 0,
+    marginPercent: 0,
+  },
+];
 
 const DEFAULT_SAMPLE_ITEMS: BatchRowItem[] = [
   {
@@ -149,18 +186,6 @@ const DEFAULT_SAMPLE_ITEMS: BatchRowItem[] = [
     marginPercent: 0,
     quantityPcs: 300,
   },
-  {
-    id: 'batch-4',
-    name: 'Item 4',
-    flute: 'E/F',
-    topLayer: 'M125',
-    midLayer: 'M125',
-    botLayer: 'M125',
-    sheetLengthMm: 650,
-    sheetWidthMm: 450,
-    marginPercent: 0,
-    quantityPcs: 2500,
-  },
 ];
 
 interface BatchCalculatorProps {
@@ -192,25 +217,17 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
 }) => {
   const [items, setItems] = useState<BatchRowItem[]>(() => {
     try {
-      const saved = localStorage.getItem('mypak_batch_items');
+      const saved = localStorage.getItem(STORAGE_KEY_BATCH_ITEMS);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const legacyNames = ['Box Sparepart A', 'Master Box C/F', 'Heavy Duty 5-Ply', 'Die-Cut Box E/F'];
-          const hasLegacy = parsed.some((it: any) => legacyNames.includes(it.name));
-          if (hasLegacy) {
-            return parsed.map((it: any, idx: number) => ({
-              ...it,
-              name: legacyNames.includes(it.name) ? `Item ${idx + 1}` : it.name,
-            }));
-          }
           return parsed;
         }
       }
     } catch {
       // ignore
     }
-    return DEFAULT_SAMPLE_ITEMS;
+    return DEFAULT_INITIAL_ITEMS;
   });
 
   const [copiedSummary, setCopiedSummary] = useState(false);
@@ -498,7 +515,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       setItems(newItems);
       onBatchItemsChange?.(newItems);
       try {
-        localStorage.setItem('mypak_batch_items', JSON.stringify(newItems));
+        localStorage.setItem(STORAGE_KEY_BATCH_ITEMS, JSON.stringify(newItems));
       } catch {
         // ignore
       }
@@ -601,10 +618,9 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       topLayer: 'K125',
       midLayer: 'M125',
       botLayer: 'M125',
-      sheetLengthMm: 1000,
-      sheetWidthMm: 800,
+      sheetLengthMm: 0,
+      sheetWidthMm: 0,
       marginPercent: globalMarginValue,
-      quantityPcs: 1000,
     };
     const nextRowIndex = items.length;
     saveItems([...items, newItem]);
@@ -710,7 +726,11 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       lines.push(
         `${rowNumber}. *${item.name}* (${item.flute})`,
         `   • Spek     : ${substance}`,
-        `   • Dimensi  : ${item.sheetLengthMm} × ${item.sheetWidthMm} mm (${result.areaPerSheetM2 ? result.areaPerSheetM2.toFixed(5) : 0} M²)`,
+        `   • Dimensi  : ${
+          item.sheetLengthMm > 0 && item.sheetWidthMm > 0
+            ? `${item.sheetLengthMm} × ${item.sheetWidthMm} mm (${result.areaPerSheetM2 ? result.areaPerSheetM2.toFixed(5) : 0} M²)`
+            : '-'
+        }`,
         `   • Modifier : ${modText} (Base: ${formatRupiah(result.basePrice)})`,
         `   • Harga/M² : ${formatRupiah(result.hargaBersihPerM2)}`,
         `   • *Harga/Pcs: ${result.hargaPerSheetRp !== undefined ? formatRupiah(result.hargaPerSheetRp) : '-'}*`,

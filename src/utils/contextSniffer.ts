@@ -32,55 +32,46 @@ export interface StoredBatchItem {
   flute: FluteType;
   sheetLengthMm: number;
   sheetWidthMm: number;
-  quantityPcs: number;
+  quantityPcs?: number;
 }
 
 const DEFAULT_STORED_BATCH_ITEMS: StoredBatchItem[] = [
   {
     id: 'batch-1',
-    name: 'Box Indomie 40 Bungkus',
-    topLayer: 'K150',
-    flute1Layer: 'M125',
+    name: 'Item 1',
+    topLayer: 'K125',
     midLayer: 'M125',
-    flute2Layer: 'M125',
-    botLayer: 'K125',
+    botLayer: 'M125',
     flute: 'B/F',
-    sheetLengthMm: 1200,
-    sheetWidthMm: 800,
-    quantityPcs: 1000,
+    sheetLengthMm: 0,
+    sheetWidthMm: 0,
   },
   {
     id: 'batch-2',
-    name: 'Partisi Dalam Layer',
-    topLayer: 'M125',
-    flute1Layer: 'M125',
+    name: 'Item 2',
+    topLayer: 'K125',
     midLayer: 'M125',
-    flute2Layer: 'M125',
     botLayer: 'M125',
     flute: 'B/F',
-    sheetLengthMm: 950,
-    sheetWidthMm: 600,
-    quantityPcs: 2000,
+    sheetLengthMm: 0,
+    sheetWidthMm: 0,
   },
   {
     id: 'batch-3',
-    name: 'Master Carton Heavy Duty',
-    topLayer: 'K200',
-    flute1Layer: 'M150',
-    midLayer: 'M150',
-    flute2Layer: 'M150',
-    botLayer: 'K150',
-    flute: 'CB/F',
-    sheetLengthMm: 1860,
-    sheetWidthMm: 1161,
-    quantityPcs: 500,
+    name: 'Item 3',
+    topLayer: 'K125',
+    midLayer: 'M125',
+    botLayer: 'M125',
+    flute: 'B/F',
+    sheetLengthMm: 0,
+    sheetWidthMm: 0,
   },
 ];
 
 export function readStoredBatchItems(): StoredBatchItem[] {
   if (typeof window === 'undefined') return DEFAULT_STORED_BATCH_ITEMS;
   try {
-    const raw = localStorage.getItem('mypak_batch_items');
+    const raw = localStorage.getItem('mypak_batch_items_v2');
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
