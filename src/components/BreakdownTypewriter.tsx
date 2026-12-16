@@ -131,10 +131,13 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
     }
   };
 
+  const cleanDowngradeReason = (reason: string) =>
+    reason.replace(/\s*\([^)]*%\s*(?:SW|DW)\)\s*$/i, '').trim();
+
   return (
-    <div className="pt-2.5 space-y-3 font-sans text-xs">
+    <div className="pt-2.5 space-y-3 font-sans text-xs min-w-0">
       {/* Top Utility Ribbon: Quick Copy & Density Toggle */}
-      <div className="flex items-center justify-between pb-2 border-b border-black/6 dark:border-white/8 text-[11px]">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-black/6 dark:border-white/8 text-[11px]">
         <div className="flex items-center gap-1.5 text-neutral-500 dark:text-neutral-400 font-medium shrink-0">
           <Calculator className="w-3.5 h-3.5 text-[#C65D3B]" />
           <span>Rumus</span>
@@ -176,13 +179,13 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
       {/* ========================================================= */}
       {/* Step 1: Base Harga Master Table                           */}
       {/* ========================================================= */}
-      <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
+      <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2 overflow-hidden">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="px-1.5 py-0.5 rounded-xs bg-[#1C1B1A]/8 dark:bg-white/10 text-[#1C1B1A] dark:text-[#F2EFE9] font-mono text-[10px] font-bold shrink-0 whitespace-nowrap">
               Step 1
             </span>
-            <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs">
+            <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs truncate">
               Harga Dasar
             </span>
           </div>
@@ -192,36 +195,36 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10.5px] font-mono pt-1 border-t border-black/4 dark:border-white/6 text-neutral-600 dark:text-neutral-400">
-          <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
-            <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
+        <div className="grid grid-cols-2 gap-1.5 text-[10.5px] font-mono pt-1 border-t border-black/4 dark:border-white/6 text-neutral-600 dark:text-neutral-400">
+          <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 min-w-0">
+            <span className="text-neutral-400 block text-[9px] uppercase tracking-wide truncate">
               Acuan
             </span>
-            <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] block truncate">
+            <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] block truncate mt-0.5">
               {result.mappedReferenceSubstance}
             </span>
           </div>
-          <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
-            <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
+          <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 min-w-0">
+            <span className="text-neutral-400 block text-[9px] uppercase tracking-wide truncate">
               Flute
             </span>
-            <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] block truncate">
-              {result.input.flute} · {result.isDoubleWall ? 'Double Wall (5L)' : 'Single Wall (3L)'}
+            <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] block truncate mt-0.5">
+              {result.input.flute} · {result.isDoubleWall ? 'DW (5L)' : 'SW (3L)'}
             </span>
           </div>
         </div>
       </div>
 
       {/* ========================================================= */}
-      {/* Step 2: Virtual Base & Nominal Upgrades                   */}
+      {/* Step 2: PriceList & Nominal Upgrades                      */}
       {/* ========================================================= */}
-      <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
+      <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2 overflow-hidden">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="px-1.5 py-0.5 rounded-xs bg-[#1C1B1A]/8 dark:bg-white/10 text-[#1C1B1A] dark:text-[#F2EFE9] font-mono text-[10px] font-bold shrink-0 whitespace-nowrap">
               Step 2
             </span>
-            <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs">
+            <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs truncate">
               Pembentukan PriceList
             </span>
           </div>
@@ -234,18 +237,18 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
 
         {/* Rincian Tambahan Nominal Upgrade */}
         {result.upgradeDetails.length > 0 && (
-          <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-1 text-[10px] font-mono">
-            <div className="flex items-center justify-between text-amber-700 dark:text-amber-400 font-bold">
-              <span>Tambahan Nominal Upgrade : +{formatRupiah(result.totalNominalUpgrade)}</span>
+          <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-1.5 text-[10px] font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-amber-700 dark:text-amber-400 font-bold">
+              <span>Upgrade Nominal : +{formatRupiah(result.totalNominalUpgrade)}</span>
               <span className="text-[9px] text-neutral-400 font-normal">
                 (Di atas Base M125)
               </span>
             </div>
-            <div className="space-y-0.5 text-neutral-600 dark:text-neutral-300">
+            <div className="space-y-1 text-neutral-600 dark:text-neutral-300">
               {result.upgradeDetails.map((up, idx) => (
-                <div key={idx} className="flex items-center justify-between">
-                  <span>- {up.reason}</span>
-                  <span className="font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                <div key={idx} className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 leading-snug">- {up.reason}</span>
+                  <span className="font-semibold text-amber-700 dark:text-amber-400 tabular-nums shrink-0 whitespace-nowrap">
                     +{formatRupiah(up.amountRp)}
                   </span>
                 </div>
@@ -254,28 +257,35 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
           </div>
         )}
 
-        {/* Symmetrical Math Formula Card */}
-        <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 flex flex-wrap items-center justify-between gap-1 text-[10.5px] font-mono min-w-0">
-          <span className="text-neutral-500 text-[10px] whitespace-nowrap shrink-0">
-            Rumus PriceList:
-          </span>
-          <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] whitespace-nowrap tabular-nums">
-            {formatRupiah(result.basePrice)} + {formatRupiah(result.totalNominalUpgrade)} ={' '}
-            <span className="text-[#C65D3B] font-bold">{formatRupiah(result.virtualBase)} / M²</span>
-          </span>
+        {/* Symmetrical Math Formula Card — Mobile Safe */}
+        <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-1 text-[10.5px] font-mono min-w-0">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+            <span className="text-neutral-500 text-[10px] shrink-0">
+              Rumus PriceList:
+            </span>
+            <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums text-right">
+              {formatRupiah(result.basePrice)} + {formatRupiah(result.totalNominalUpgrade)}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-black/4 dark:border-white/6">
+            <span className="text-neutral-500 text-[10px] shrink-0">Hasil:</span>
+            <span className="text-[#C65D3B] font-bold tabular-nums whitespace-nowrap">
+              {formatRupiah(result.virtualBase)} / M²
+            </span>
+          </div>
         </div>
       </div>
 
       {/* ========================================================= */}
-      {/* Step 3: Sistem Modifier Additive (%)                      */}
+      {/* Step 3: Lightweight (%)                                   */}
       {/* ========================================================= */}
-      <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
+      <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2 overflow-hidden">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="px-1.5 py-0.5 rounded-xs bg-[#1C1B1A]/8 dark:bg-white/10 text-[#1C1B1A] dark:text-[#F2EFE9] font-mono text-[10px] font-bold shrink-0 whitespace-nowrap">
               Step 3
             </span>
-            <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs">
+            <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs truncate">
               Lightweight (%)
             </span>
           </div>
@@ -288,51 +298,49 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
           </div>
         </div>
 
-        {/* 3-Part Component Cards */}
+        {/* 3-Part Component Cards — Equal Height & Aligned Baselines */}
         <div className="grid grid-cols-3 gap-1.5 text-[10.5px] font-mono pt-1 border-t border-black/4 dark:border-white/6">
-          <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
-            <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
+          <div className="p-1.5 sm:p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 min-w-0 flex flex-col justify-between">
+            <span className="text-neutral-400 block text-[9px] uppercase tracking-wide truncate">
               Diskon
             </span>
             <span
-              className={`block tabular-nums whitespace-nowrap ${getPercentColorClass(
+              className={`block tabular-nums whitespace-nowrap mt-0.5 text-[11px] ${getPercentColorClass(
                 result.marginPercent
               )}`}
             >
               {marginSign}{result.marginPercent}%
             </span>
-            {customer && (
-              <span
-                className="block text-[8.5px] text-neutral-400 truncate mt-0.5"
-                title={customer.name}
-              >
-                {customer.name}
-              </span>
-            )}
+            <span
+              className="block text-[8.5px] text-neutral-400 truncate mt-0.5 font-sans"
+              title={customer ? customer.name : 'Global'}
+            >
+              {customer ? customer.name : 'Acuan'}
+            </span>
           </div>
 
-          <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
-            <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
-              Multiplier 275/EF
+          <div className="p-1.5 sm:p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 min-w-0 flex flex-col justify-between">
+            <span className="text-neutral-400 block text-[9px] uppercase tracking-wide truncate">
+              Mult 275/EF
             </span>
             <span
-              className={`block tabular-nums whitespace-nowrap ${getPercentColorClass(
+              className={`block tabular-nums whitespace-nowrap mt-0.5 text-[11px] ${getPercentColorClass(
                 result.totalMultiplierPercent
               )}`}
             >
               {result.totalMultiplierPercent > 0 ? `+${result.totalMultiplierPercent}%` : '0%'}
             </span>
-            <span className="block text-[8.5px] text-neutral-400 truncate mt-0.5">
+            <span className="block text-[8.5px] text-neutral-400 truncate mt-0.5 font-sans">
               {result.totalMultiplierPercent > 0 ? 'Aktif' : 'Nol'}
             </span>
           </div>
 
-          <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
-            <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
-              Diskon Downgrade
+          <div className="p-1.5 sm:p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 min-w-0 flex flex-col justify-between">
+            <span className="text-neutral-400 block text-[9px] uppercase tracking-wide truncate">
+              Downgrade
             </span>
             <span
-              className={`block tabular-nums whitespace-nowrap ${
+              className={`block tabular-nums whitespace-nowrap mt-0.5 text-[11px] ${
                 result.totalDowngradePercent > 0
                   ? 'text-red-700 dark:text-red-400 font-bold'
                   : 'text-[#1C1B1A] dark:text-[#F2EFE9] font-bold'
@@ -340,26 +348,28 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
             >
               {result.totalDowngradePercent > 0 ? `−${result.totalDowngradePercent}%` : '0%'}
             </span>
-            <span className="block text-[8.5px] text-neutral-400 truncate mt-0.5">
+            <span className="block text-[8.5px] text-neutral-400 truncate mt-0.5 font-sans">
               {result.totalDowngradePercent > 0 ? 'Potongan' : 'Nol'}
             </span>
           </div>
         </div>
 
-        {/* Rincian Penjelasan Downgrade pada Sistem Modifier Additive */}
+        {/* Rincian Penjelasan Downgrade */}
         {result.downgradeDetails.length > 0 && (
-          <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-1 text-[10px] font-mono">
-            <div className="flex items-center justify-between text-red-700 dark:text-red-400 font-bold">
+          <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-1.5 text-[10px] font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-red-700 dark:text-red-400 font-bold pb-1 border-b border-black/4 dark:border-white/6">
               <span>Diskon Downgrade : −{result.totalDowngradePercent}%</span>
-              <span className="text-[9px] text-neutral-400 font-normal">
+              <span className="text-[9px] text-neutral-400 font-normal font-sans">
                 {result.isDoubleWall ? 'Double Wall' : 'Single Wall'}
               </span>
             </div>
-            <div className="space-y-0.5 text-neutral-600 dark:text-neutral-300">
+            <div className="space-y-1 text-neutral-600 dark:text-neutral-300">
               {result.downgradeDetails.map((dw, idx) => (
-                <div key={idx} className="flex items-center justify-between">
-                  <span>- {dw.reason}</span>
-                  <span className="font-bold text-red-700 dark:text-red-400 tabular-nums">
+                <div key={idx} className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 leading-snug">
+                    - {cleanDowngradeReason(dw.reason)}
+                  </span>
+                  <span className="font-bold text-red-700 dark:text-red-400 tabular-nums shrink-0 whitespace-nowrap">
                     −{dw.discountPercent}%
                   </span>
                 </div>
@@ -370,18 +380,18 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
 
         {/* Rincian Multiplier 275/EF jika ada */}
         {result.multiplierDetails.length > 0 && result.totalMultiplierPercent > 0 && (
-          <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-1 text-[10px] font-mono">
-            <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400 font-bold">
+          <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-1.5 text-[10px] font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-emerald-700 dark:text-emerald-400 font-bold pb-1 border-b border-black/4 dark:border-white/6">
               <span>Multiplier 275 / EF : +{result.totalMultiplierPercent}%</span>
-              <span className="text-[9px] text-neutral-400 font-normal">
-                (Bahan K275 atau Flute E/F)
+              <span className="text-[9px] text-neutral-400 font-normal font-sans">
+                Bahan K275 / Flute E/F
               </span>
             </div>
-            <div className="space-y-0.5 text-neutral-600 dark:text-neutral-300">
+            <div className="space-y-1 text-neutral-600 dark:text-neutral-300">
               {result.multiplierDetails.map((m, idx) => (
-                <div key={idx} className="flex items-center justify-between">
-                  <span>- {m.label}</span>
-                  <span className="font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                <div key={idx} className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 leading-snug">- {m.label}</span>
+                  <span className="font-bold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0 whitespace-nowrap">
                     +{m.percent}%
                   </span>
                 </div>
@@ -390,11 +400,11 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
           </div>
         )}
 
-        {/* Additive Formula Bar — Symmetrical & Mobile-Safe */}
-        <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono min-w-0">
-          <div className="flex items-center flex-wrap gap-1 text-neutral-500">
-            <span className="shrink-0">Rumus:</span>
-            <span className="tabular-nums">
+        {/* Additive Formula Bar — 2 Clean Rows, Zero Overlap */}
+        <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-1.5 text-[10px] font-mono min-w-0">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+            <span className="text-neutral-500 shrink-0">Rumus:</span>
+            <span className="tabular-nums text-right">
               (
               <span className={getPercentColorClass(result.marginPercent)}>
                 {marginSign}{result.marginPercent}%
@@ -416,28 +426,30 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
               )
             </span>
           </div>
-          <div className="flex items-center gap-1 tabular-nums shrink-0">
-            <span className="text-neutral-500">=</span>
-            <span className={getPercentColorClass(result.totalAdditiveModifierPercent)}>
-              {modSign}{result.totalAdditiveModifierPercent}%
-            </span>
-            <span className="text-neutral-400 font-normal text-[9.5px]">
-              ({modNominalSign}{formatRupiah(Math.abs(result.totalAdditiveNominalRp), true)} / M²)
-            </span>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 pt-1 border-t border-black/4 dark:border-white/6">
+            <span className="text-neutral-500 shrink-0">Hasil:</span>
+            <div className="flex items-baseline flex-wrap justify-end gap-1 tabular-nums">
+              <span className={getPercentColorClass(result.totalAdditiveModifierPercent)}>
+                {modSign}{result.totalAdditiveModifierPercent}%
+              </span>
+              <span className="text-neutral-400 font-normal text-[9.5px] whitespace-nowrap">
+                ({modNominalSign}{formatRupiah(Math.abs(result.totalAdditiveNominalRp), true)} / M²)
+              </span>
+            </div>
           </div>
         </div>
       </div>
 
       {/* ========================================================= */}
-      {/* Step 4: Harga Bersih / M² (Symmetrical Math Formula Card) */}
+      {/* Step 4: Harga Bersih / M² (Clean 3-Row Stack — No Clip)   */}
       {/* ========================================================= */}
-      <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
+      <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2 overflow-hidden">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="px-1.5 py-0.5 rounded-xs bg-[#1C1B1A]/8 dark:bg-white/10 text-[#1C1B1A] dark:text-[#F2EFE9] font-mono text-[10px] font-bold shrink-0 whitespace-nowrap">
               Step 4
             </span>
-            <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs">
+            <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs truncate">
               Harga bersih (Per M²)
             </span>
           </div>
@@ -447,33 +459,27 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
           </div>
         </div>
 
-        {/* Dedicated Math Formula Card: Perfectly Symmetrical & No Broken Text Wrapping */}
-        <div className="p-2.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-2 font-mono">
-          {/* Row 1: The Multiplication Formula */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[10.5px]">
-            <span className="text-neutral-500 text-[10px] shrink-0 whitespace-nowrap">
-              Rumus:
-            </span>
-            <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] whitespace-nowrap tabular-nums self-end sm:self-auto">
+        {/* Dedicated Math Formula Card: Stacked Key-Value Rows (Mobile & Desktop Safe) */}
+        <div className="p-2.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-1.5 font-mono text-[10.5px]">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-neutral-500 text-[10px] shrink-0">Rumus:</span>
+            <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums text-right whitespace-nowrap">
               {formatRupiah(result.virtualBase)} {result.totalAdditiveModifierPercent >= 0 ? '+' : '−'} {Math.abs(result.totalAdditiveModifierPercent)}%
             </span>
           </div>
 
-          {/* Row 2: Decimal Raw Value & Rounded Net Target */}
-          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-black/4 dark:border-white/6 text-[10px]">
-            <div className="flex items-center gap-1.5 text-neutral-500 whitespace-nowrap">
-              <span>Desimal:</span>
-              <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums">
-                Rp {result.hargaFinalMentah.toFixed(2)}
-              </span>
-            </div>
+          <div className="flex items-baseline justify-between gap-2 pt-1.5 border-t border-black/4 dark:border-white/6 text-[10px]">
+            <span className="text-neutral-500 shrink-0">Desimal:</span>
+            <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums whitespace-nowrap">
+              Rp {result.hargaFinalMentah.toFixed(2)}
+            </span>
+          </div>
 
-            <div className="flex items-center gap-1.5 font-bold whitespace-nowrap tabular-nums text-right shrink-0">
-              <span className="text-neutral-400 font-normal">Pembulatan 5 →</span>
-              <span className="text-[#C65D3B] text-xs font-mono">
-                {formatRupiah(result.hargaBersihPerM2)} / M²
-              </span>
-            </div>
+          <div className="flex items-baseline justify-between gap-2 pt-1.5 border-t border-black/4 dark:border-white/6 text-[10px]">
+            <span className="text-neutral-500 shrink-0">Pembulatan 5:</span>
+            <span className="text-[#C65D3B] text-xs font-bold tabular-nums whitespace-nowrap">
+              {formatRupiah(result.hargaBersihPerM2)} / M²
+            </span>
           </div>
         </div>
       </div>
@@ -482,13 +488,13 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
       {/* Step 5: Luas Sheet & Harga / Pcs (Symmetrical & Clean)     */}
       {/* ========================================================= */}
       {result.areaPerSheetM2 && result.hargaPerSheetRp !== undefined && (
-        <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
+        <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2 overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="px-1.5 py-0.5 rounded-xs bg-[#1C1B1A]/8 dark:bg-white/10 text-[#1C1B1A] dark:text-[#F2EFE9] font-mono text-[10px] font-bold shrink-0 whitespace-nowrap">
                 Step 5
               </span>
-              <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs">
+              <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs truncate">
                 Hitung Luas & Harga/Pcs
               </span>
             </div>
@@ -498,33 +504,36 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
             </div>
           </div>
 
-          {/* Symmetrical 2 Cards: Luas Sheet Area & MOQ Produksi (No Deckle, No Kelipatan 50 text) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10.5px] font-mono pt-1 border-t border-black/4 dark:border-white/6">
-            <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
-              <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
-                Luas Sheet Area (M²)
+          {/* Symmetrical 2 Cards: Luas Sheet Area & MOQ Produksi */}
+          <div className="grid grid-cols-2 gap-1.5 text-[10.5px] font-mono pt-1 border-t border-black/4 dark:border-white/6">
+            <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 min-w-0">
+              <span className="text-neutral-400 block text-[9px] uppercase tracking-wide truncate">
+                Luas Sheet (M²)
               </span>
-              <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] text-xs block tabular-nums whitespace-nowrap">
+              <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] text-xs block tabular-nums whitespace-nowrap mt-0.5">
                 {result.areaPerSheetM2.toFixed(5)} M²
               </span>
-              <span className="block text-[9.5px] text-neutral-400 mt-0.5 tabular-nums whitespace-nowrap">
-                Dimensi: {result.input.sheetLengthMm} mm × {result.input.sheetWidthMm} mm
+              <span className="block text-[9px] text-neutral-400 mt-0.5 tabular-nums truncate">
+                {result.input.sheetLengthMm} × {result.input.sheetWidthMm} mm
               </span>
             </div>
 
             {result.moqResult && (
-              <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
-                <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
-                  MOQ Produksi (Corrugator)
+              <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 min-w-0">
+                <span className="text-neutral-400 block text-[9px] uppercase tracking-wide truncate">
+                  MOQ Produksi
                 </span>
-                <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] text-xs block tabular-nums whitespace-nowrap">
+                <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] text-xs block tabular-nums whitespace-nowrap mt-0.5">
                   {result.moqResult.roundedMoq.toLocaleString('id-ID')} pcs
+                </span>
+                <span className="block text-[9px] text-neutral-400 mt-0.5 tabular-nums truncate">
+                  {result.moqResult.out} Out
                 </span>
               </div>
             )}
           </div>
 
-          {/* Rumus Hitung Luas — Bersih & Tanpa Dobel Tampilan Hasil */}
+          {/* Rumus Hitung Luas — Clean & Mobile Safe */}
           <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-1.5 text-[10px] font-mono">
             <div className="flex flex-wrap items-center justify-between gap-1 text-[#1C1B1A] dark:text-[#F2EFE9] font-bold">
               <span>Rumus Hitung Luas</span>
@@ -533,38 +542,38 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
               </span>
             </div>
             <div className="space-y-1 text-neutral-600 dark:text-neutral-300">
-              <div className="flex flex-wrap items-center justify-between gap-1">
-                <span>- Panjang Lembar (P)</span>
-                <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="min-w-0">- Panjang (P)</span>
+                <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums shrink-0 whitespace-nowrap">
                   {result.input.sheetLengthMm} mm
                 </span>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-1">
-                <span>- Lebar Lembar (L)</span>
-                <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="min-w-0">- Lebar (L)</span>
+                <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums shrink-0 whitespace-nowrap">
                   {result.input.sheetWidthMm} mm
                 </span>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-1">
-                <span>- Rumus Konversi Luas M²</span>
-                <span className="text-neutral-700 dark:text-neutral-300 font-medium tabular-nums">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                <span className="min-w-0">- Konversi M²</span>
+                <span className="text-neutral-700 dark:text-neutral-300 font-medium tabular-nums text-right">
                   ({result.input.sheetLengthMm} × {result.input.sheetWidthMm}) ÷ 1.000.000
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Clean Prominent Highlight for Harga / Pcs (Cukup Hasil Disini yang Warna Orange) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xs bg-[#C65D3B]/10 dark:bg-[#C65D3B]/15 border-l-[3px] border-[#C65D3B] text-xs">
+          {/* Clean Prominent Highlight for Harga / Pcs */}
+          <div className="flex items-center justify-between gap-2 p-2.5 rounded-xs bg-[#C65D3B]/10 dark:bg-[#C65D3B]/15 border-l-[3px] border-[#C65D3B] text-xs">
             <div className="min-w-0 pr-1">
               <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] block tracking-tight">
                 Harga/Pcs
               </span>
-              <span className="text-[10px] text-neutral-500 dark:text-neutral-400 font-mono block">
+              <span className="text-[10px] text-neutral-500 dark:text-neutral-400 font-mono block truncate">
                 {result.areaPerSheetM2.toFixed(5)} M² × {formatRupiah(result.hargaBersihPerM2)}
               </span>
             </div>
-            <div className="text-base sm:text-lg font-bold font-mono text-[#C65D3B] tabular-nums shrink-0 text-right">
+            <div className="text-base sm:text-lg font-bold font-mono text-[#C65D3B] tabular-nums shrink-0 whitespace-nowrap text-right">
               {formatRupiah(result.hargaPerSheetRp)}
             </div>
           </div>
@@ -575,13 +584,13 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
       {/* Step 6: Berat Karton, Tonase & Nilai Rp / Kg              */}
       {/* ========================================================= */}
       {result.weightResult && result.weightResult.beratPerPcsGram > 0 && (
-        <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
+        <div className="p-2.5 rounded-md bg-[#F9F8F6] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-2 overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="px-1.5 py-0.5 rounded-xs bg-[#1C1B1A]/8 dark:bg-white/10 text-[#1C1B1A] dark:text-[#F2EFE9] font-mono text-[10px] font-bold shrink-0 whitespace-nowrap">
                 Step 6
               </span>
-              <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs">
+              <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs truncate">
                 Spesifikasi Berat & Tonase
               </span>
             </div>
@@ -591,30 +600,30 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5 text-[10.5px] font-mono pt-1 border-t border-black/4 dark:border-white/6">
-            <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
-              <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
+          <div className="grid grid-cols-3 gap-1.5 text-[10px] sm:text-[10.5px] font-mono pt-1 border-t border-black/4 dark:border-white/6">
+            <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 min-w-0">
+              <span className="text-neutral-400 block text-[8.5px] sm:text-[9px] uppercase tracking-wide truncate">
                 Berat / Pcs
               </span>
-              <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] block whitespace-nowrap tabular-nums">
+              <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] block whitespace-nowrap tabular-nums mt-0.5">
                 {result.weightResult.beratPerPcsKg.toFixed(4)} kg
               </span>
             </div>
 
-            <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
-              <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
+            <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 min-w-0">
+              <span className="text-neutral-400 block text-[8.5px] sm:text-[9px] uppercase tracking-wide truncate">
                 Nilai Rp / Kg
               </span>
-              <span className="font-bold text-[#C65D3B] block whitespace-nowrap tabular-nums">
+              <span className="font-bold text-[#C65D3B] block whitespace-nowrap tabular-nums mt-0.5">
                 Rp {result.weightResult.rpPerKg.toLocaleString('id-ID')}
               </span>
             </div>
 
-            <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
-              <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
+            <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 min-w-0">
+              <span className="text-neutral-400 block text-[8.5px] sm:text-[9px] uppercase tracking-wide truncate">
                 Total Tonase
               </span>
-              <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] block whitespace-nowrap tabular-nums">
+              <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] block whitespace-nowrap tabular-nums mt-0.5">
                 {result.input.quantityPcs && result.weightResult.tonaseTon > 0
                   ? `${result.weightResult.tonaseTon.toFixed(2)} ton`
                   : result.weightResult.moqTonaseTon
@@ -624,14 +633,17 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
             </div>
           </div>
 
-          {/* Rp / Kg Logic Formula Bar — Compact & Mobile-Safe */}
-          <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono min-w-0">
-            <span className="text-neutral-500 whitespace-nowrap shrink-0">
-              Rumus Rp/Kg :
-            </span>
-            <div className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] flex items-center flex-wrap gap-1 tabular-nums">
-              <span>{formatRupiah(result.hargaPerSheetRp || 0)} ÷ {result.weightResult.beratPerPcsKg.toFixed(4)} kg =</span>
-              <span className="text-[#C65D3B] font-bold whitespace-nowrap">
+          {/* Rp / Kg Logic Formula Bar — Stacked on Mobile, Clean Inline on Desktop */}
+          <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 space-y-1 text-[10px] font-mono min-w-0">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <span className="text-neutral-500 shrink-0">Rumus Rp/Kg:</span>
+              <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums text-right">
+                {formatRupiah(result.hargaPerSheetRp || 0)} ÷ {result.weightResult.beratPerPcsKg.toFixed(4)} kg
+              </span>
+            </div>
+            <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-black/4 dark:border-white/6">
+              <span className="text-neutral-500 shrink-0">Hasil:</span>
+              <span className="text-[#C65D3B] font-bold tabular-nums whitespace-nowrap">
                 Rp {result.weightResult.rpPerKg.toLocaleString('id-ID')} / kg
               </span>
             </div>
