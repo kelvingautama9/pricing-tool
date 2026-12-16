@@ -1666,7 +1666,7 @@ export default function App() {
                                   {currentInput.sheetLengthMm}×{currentInput.sheetWidthMm} mm
                                 </span>
                                 <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-right truncate">
-                                  {calculationResult.inputSubstanceString}
+                                  {calculationResult.inputSubstanceString} · {calculationResult.input.flute}
                                 </span>
                               </div>
                               {/* Highlighted Harga/Pcs */}

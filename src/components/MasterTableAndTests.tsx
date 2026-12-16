@@ -180,10 +180,10 @@ export const MasterTableAndTests: React.FC<MasterTableAndTestsProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 pb-2.5 sm:pb-3 border-b border-black/8 dark:border-white/10">
           <div>
             <h2 className="text-sm sm:text-base font-display font-bold tracking-tight text-[#1C1B1A] dark:text-[#F2EFE9]">
-              01. Master Tabel Referensi Harga Dasar (M²)
+              Tabel Pricelist (M²)
             </h2>
             <p className="text-[10px] sm:text-xs text-neutral-400 dark:text-neutral-500 mt-0.5 leading-snug">
-              MYPAK Sheet Pricing Calculator · Single Wall & Double Wall (CB/F) · Harga belum termasuk PPN
+              Harga belum termasuk PPN
             </p>
           </div>
           <div className="text-[9.5px] sm:text-xs font-mono text-neutral-500 dark:text-neutral-400 tabular-nums shrink-0">
