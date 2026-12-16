@@ -85,7 +85,7 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
       `   • Nominal  : ${modNominalSign}${formatRupiah(Math.abs(result.totalAdditiveNominalRp), true)} / M²`,
       ``,
       `4. Harga bersih (Per M²):`,
-      `   • Rumus    : ${formatRupiah(result.virtualBase)} × (1 ${result.totalAdditiveModifierDecimal >= 0 ? '+' : '−'} ${Math.abs(result.totalAdditiveModifierDecimal).toFixed(4)})`,
+      `   • Rumus    : ${formatRupiah(result.virtualBase)} ${result.totalAdditiveModifierPercent >= 0 ? '+' : '−'} ${Math.abs(result.totalAdditiveModifierPercent)}%`,
       `   • Desimal  : Rp ${result.hargaFinalMentah.toFixed(2)}`,
       `   • Akhir    : ${formatRupiah(result.hargaBersihPerM2)} / M² (Pembulatan 5)`,
     ];
@@ -106,13 +106,13 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
       lines.push(
         ``,
         `6. Berat & Tonase:`,
-        `   • Berat/Pcs: ${result.weightResult.beratPerPcsGram.toFixed(1)} g (${result.weightResult.beratPerPcsKg.toFixed(4)} kg)`,
+        `   • Berat/Pcs: ${result.weightResult.beratPerPcsKg.toFixed(4)} kg`,
         `   • Rp / Kg  : Rp ${result.weightResult.rpPerKg.toLocaleString('id-ID')} / kg`,
         `   • Rumus Rp/Kg : ${formatRupiah(result.hargaPerSheetRp || 0)} ÷ ${result.weightResult.beratPerPcsKg.toFixed(4)} kg`
       );
-      if (result.input.quantityPcs && result.weightResult.tonaseKg > 0) {
+      if (result.input.quantityPcs && result.weightResult.tonaseTon > 0) {
         lines.push(
-          `   • Tonase   : ${result.weightResult.tonaseKg.toFixed(1)} kg (${result.weightResult.tonaseTon.toFixed(3)} Ton)`
+          `   • Tonase   : ${result.weightResult.tonaseTon.toFixed(2)} ton`
         );
       }
     }
@@ -455,7 +455,7 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
               Rumus:
             </span>
             <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] whitespace-nowrap tabular-nums self-end sm:self-auto">
-              {formatRupiah(result.virtualBase)} × (1 {result.totalAdditiveModifierDecimal >= 0 ? '+' : '−'} {Math.abs(result.totalAdditiveModifierDecimal).toFixed(4)})
+              {formatRupiah(result.virtualBase)} {result.totalAdditiveModifierPercent >= 0 ? '+' : '−'} {Math.abs(result.totalAdditiveModifierPercent)}%
             </span>
           </div>
 
@@ -597,7 +597,7 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
                 Berat / Pcs
               </span>
               <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] block whitespace-nowrap tabular-nums">
-                {result.weightResult.beratPerPcsGram.toFixed(1)} g
+                {result.weightResult.beratPerPcsKg.toFixed(4)} kg
               </span>
             </div>
 
@@ -615,10 +615,10 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
                 Total Tonase
               </span>
               <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] block whitespace-nowrap tabular-nums">
-                {result.input.quantityPcs && result.weightResult.tonaseKg > 0
-                  ? `${result.weightResult.tonaseKg.toFixed(1)} kg`
-                  : result.weightResult.moqTonaseKg
-                  ? `${result.weightResult.moqTonaseKg.toFixed(1)} kg`
+                {result.input.quantityPcs && result.weightResult.tonaseTon > 0
+                  ? `${result.weightResult.tonaseTon.toFixed(2)} ton`
+                  : result.weightResult.moqTonaseTon
+                  ? `${result.weightResult.moqTonaseTon.toFixed(2)} ton`
                   : '—'}
               </span>
             </div>

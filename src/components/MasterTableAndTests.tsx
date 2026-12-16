@@ -42,7 +42,7 @@ export const MasterTableAndTests: React.FC<MasterTableAndTestsProps> = ({
               Daftar Kasus Uji Validasi (SSOT Blueprint Test Suite)
             </h3>
             <p className="text-[9.5px] sm:text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5 leading-snug">
-              Verifikasi 3 skenario ekstrem System Blueprint (DW 5-Layer CB/F, Multiplier E/F + 275, Virtual Base M135).
+              Verifikasi 3 skenario ekstrem System Blueprint (DW 5-Layer CB/F, Multiplier E/F + 275, PriceList M135).
             </p>
           </div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xs bg-emerald-600/10 border border-emerald-600/25 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400 self-start sm:self-auto shrink-0 font-mono">
@@ -340,66 +340,265 @@ export const MasterTableAndTests: React.FC<MasterTableAndTestsProps> = ({
           </div>
         </div>
 
-        {/* Ringkasan Aturan Penyesuaian sesuai System Blueprint (Additive Architecture) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2 sm:gap-3.5 pt-1 sm:pt-2">
-          <div className="p-2.5 sm:p-3.5 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-1 sm:space-y-1.5">
-            <h3 className="text-[10px] sm:text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
-              Tahap 2: PriceList
-            </h3>
-            <ul className="text-[9.5px] sm:text-xs space-y-0.5 sm:space-y-1 text-neutral-600 dark:text-neutral-300 font-mono tabular-nums leading-tight">
-              <li>• M150 / M135: +Rp 300 / layer</li>
-              <li>• Inner K150 / K200: +Rp 2.000 / layer</li>
-              <li>• Inner K275: +Rp 3.700 / layer</li>
-            </ul>
+        {/* Ringkasan Aturan Perhitungan — Layout 2 Baris Rapi & Bahasa Matematika Sederhana */}
+        <div className="space-y-3.5 pt-1 sm:pt-2">
+          {/* Baris 1: 3 Kartu Aturan Harga */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {/* 1. Tahap 2: PriceList */}
+            <div className="flex flex-col justify-between p-4 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-3">
+              <div className="space-y-2.5">
+                <div className="pb-2 border-b border-black/6 dark:border-white/8">
+                  <h3 className="text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
+                    Tahap 2: PriceList
+                  </h3>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                    Tambahan nominal di atas acuan dasar M125
+                  </p>
+                </div>
+
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-neutral-600 dark:text-neutral-300">Layer M150 / M135</span>
+                    <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums whitespace-nowrap">
+                      +Rp 300 / layer
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-neutral-600 dark:text-neutral-300">Inner K150 / K200</span>
+                    <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums whitespace-nowrap">
+                      +Rp 2.000 / layer
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-neutral-600 dark:text-neutral-300">Inner K275</span>
+                    <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums whitespace-nowrap">
+                      +Rp 3.700 / layer
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-2.5 py-2 rounded-md bg-[#F9F8F6] dark:bg-[#1D1B19] border border-black/5 dark:border-white/6 text-[11px]">
+                <span className="text-neutral-400 dark:text-neutral-500 block text-[10px]">
+                  Rumus PriceList
+                </span>
+                <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9]">
+                  Harga Tabel + Total Tambahan Layer
+                </span>
+              </div>
+            </div>
+
+            {/* 2. Tahap 3: Diskon Downgrade */}
+            <div className="flex flex-col justify-between p-4 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-3">
+              <div className="space-y-2.5">
+                <div className="pb-2 border-b border-black/6 dark:border-white/8">
+                  <h3 className="text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
+                    Tahap 3: Diskon Downgrade
+                  </h3>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                    Potongan persentase saat gramatur kertas turun
+                  </p>
+                </div>
+
+                <div className="space-y-1.5 text-xs font-mono tabular-nums">
+                  <div className="grid grid-cols-3 pb-1 text-[10px] font-sans font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500 border-b border-black/5 dark:border-white/6">
+                    <span>Turun Bahan</span>
+                    <span className="text-right">SW (3L)</span>
+                    <span className="text-right">DW (5L)</span>
+                  </div>
+                  <div className="grid grid-cols-3 items-center py-0.5">
+                    <span className="text-neutral-700 dark:text-neutral-300 font-medium">125 → 110</span>
+                    <span className="text-right font-semibold text-emerald-700 dark:text-emerald-400">-2,5%</span>
+                    <span className="text-right font-semibold text-emerald-700 dark:text-emerald-400">-1,5%</span>
+                  </div>
+                  <div className="grid grid-cols-3 items-center py-0.5">
+                    <span className="text-neutral-700 dark:text-neutral-300 font-medium">125 → 100</span>
+                    <span className="text-right font-semibold text-emerald-700 dark:text-emerald-400">-4,0%</span>
+                    <span className="text-right font-semibold text-emerald-700 dark:text-emerald-400">-2,5%</span>
+                  </div>
+                  <div className="grid grid-cols-3 items-center py-0.5">
+                    <span className="text-neutral-700 dark:text-neutral-300 font-medium">150 → 135</span>
+                    <span className="text-right font-semibold text-emerald-700 dark:text-emerald-400">-2,0%</span>
+                    <span className="text-right font-semibold text-emerald-700 dark:text-emerald-400">-1,0%</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-2.5 py-2 rounded-md bg-[#F9F8F6] dark:bg-[#1D1B19] border border-black/5 dark:border-white/6 text-[11px] text-neutral-600 dark:text-neutral-300">
+                Dihitung per setiap layer yang mengalami penurunan gramatur.
+              </div>
+            </div>
+
+            {/* 3. Lightweight & Final */}
+            <div className="flex flex-col justify-between p-4 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-3">
+              <div className="space-y-2.5">
+                <div className="pb-2 border-b border-black/6 dark:border-white/8">
+                  <h3 className="text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
+                    Lightweight & Final
+                  </h3>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                    Penyesuaian persentase khusus & harga akhir
+                  </p>
+                </div>
+
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-neutral-600 dark:text-neutral-300">Tambahan Bahan K275</span>
+                    <span className="font-mono font-semibold text-[#C65D3B] tabular-nums">+2%</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-neutral-600 dark:text-neutral-300">Tambahan Flute E/F</span>
+                    <span className="font-mono font-semibold text-[#C65D3B] tabular-nums">+2%</span>
+                  </div>
+                  <div className="flex items-start justify-between gap-2 pt-1 border-t border-black/5 dark:border-white/6">
+                    <span className="text-neutral-600 dark:text-neutral-300 shrink-0">Total %</span>
+                    <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] text-right">
+                      Diskon + Tambahan − Downgrade
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-2.5 py-2 rounded-md bg-[#F9F8F6] dark:bg-[#1D1B19] border border-black/5 dark:border-white/6 space-y-1 text-[11px]">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-neutral-500 shrink-0">Harga / M²</span>
+                  <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] text-right">
+                    PriceList ± Total % <span className="font-sans font-normal text-neutral-400">(bulat)</span>
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-neutral-500 shrink-0">Harga / Pcs</span>
+                  <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] text-right">
+                    Harga / M² × Luas M²
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="p-2.5 sm:p-3.5 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-1 sm:space-y-1.5">
-            <h3 className="text-[10px] sm:text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
-              Tahap 3: Diskon Downgrade
-            </h3>
-            <ul className="text-[9.5px] sm:text-xs space-y-0.5 sm:space-y-1 text-neutral-600 dark:text-neutral-300 font-mono tabular-nums leading-tight">
-              <li>• 125 → 110: SW -2,5% | DW -1,5%</li>
-              <li>• 125 → 100: SW -4,0% | DW -2,5%</li>
-              <li>• 150 → 135: SW -2,0% | DW -1,0%</li>
-            </ul>
-          </div>
+          {/* Baris 2: 2 Kartu Aturan MOQ & Perhitungan Berat */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-stretch">
+            {/* 4. MOQ & Rules Spek Order */}
+            <div className="flex flex-col justify-between p-4 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-3">
+              <div className="space-y-3">
+                <div className="pb-2 border-b border-black/6 dark:border-white/8">
+                  <h3 className="text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
+                    MOQ & Rules Spek Order
+                  </h3>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                    Batas ukuran standar mesin corrugator (tarikan minimal 500 meter)
+                  </p>
+                </div>
 
-          <div className="p-2.5 sm:p-3.5 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-1 sm:space-y-1.5">
-            <h3 className="text-[10px] sm:text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
-              Lightweight & Final
-            </h3>
-            <ul className="text-[9.5px] sm:text-xs space-y-0.5 sm:space-y-1 text-neutral-600 dark:text-neutral-300 font-mono tabular-nums leading-tight">
-              <li>• Bahan 275: +2% | Flute E/F: +2%</li>
-              <li>• Total = Margin + Mult - Diskon</li>
-              <li>• Harga/M² = ROUND(PriceList × (1+LW), 0)</li>
-              <li>• Harga/Pcs = ROUND(Harga/M² × Luas, 2)</li>
-            </ul>
-          </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="px-2.5 py-2 rounded-md bg-[#F9F8F6] dark:bg-[#1D1B19] border border-black/5 dark:border-white/6 min-w-0">
+                    <span className="block text-[10px] leading-tight text-neutral-400 dark:text-neutral-500 truncate">
+                      Panjang Standar (P)
+                    </span>
+                    <span className="block mt-0.5 font-mono text-[10.5px] xl:text-[11px] font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums whitespace-nowrap">
+                      500 – 2.600 mm
+                    </span>
+                  </div>
+                  <div className="px-2.5 py-2 rounded-md bg-[#F9F8F6] dark:bg-[#1D1B19] border border-black/5 dark:border-white/6 min-w-0">
+                    <span className="block text-[10px] leading-tight text-neutral-400 dark:text-neutral-500 truncate">
+                      Lebar Standar (L)
+                    </span>
+                    <span className="block mt-0.5 font-mono text-[10.5px] xl:text-[11px] font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums whitespace-nowrap">
+                      300 – 2.480 mm
+                    </span>
+                  </div>
+                  <div className="px-2.5 py-2 rounded-md bg-amber-500/8 dark:bg-amber-500/12 border border-amber-500/20 min-w-0">
+                    <span className="block text-[10px] leading-tight text-amber-700 dark:text-amber-400 truncate">
+                      Lebar yang tidak bisa
+                    </span>
+                    <span className="block mt-0.5 font-mono text-[10.5px] xl:text-[11px] font-semibold text-amber-800 dark:text-amber-300 tabular-nums whitespace-nowrap">
+                      1.251 – 1.649 mm
+                    </span>
+                  </div>
+                </div>
+              </div>
 
-          <div className="p-2.5 sm:p-3.5 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-1 sm:space-y-1.5">
-            <h3 className="text-[10px] sm:text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
-              MOQ Corrugator (Min. 500m)
-            </h3>
-            <ul className="text-[9.5px] sm:text-xs space-y-0.5 sm:space-y-1 text-neutral-600 dark:text-neutral-300 font-mono tabular-nums leading-tight">
-              <li>• Standar: P 500–2600 | L 300–2480mm</li>
-              <li>• Deckle 2480: Out = floor(2480 / L)</li>
-              <li>• Raw MOQ = ceil((500.000 / P) × Out)</li>
-              <li>• Dibulatkan Kelipatan 50 Ke Atas</li>
-              <li>• Lebar 1251–1649mm (afval tinggi)</li>
-            </ul>
-          </div>
+              <div className="space-y-1.5 text-xs pt-0.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1 border-b border-black/4 dark:border-white/6">
+                  <span className="text-neutral-500 dark:text-neutral-400">Jumlah Out (Deckle 2.480)</span>
+                  <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums">
+                    2.480 ÷ Lebar{' '}
+                    <span className="font-sans font-normal text-[11px] text-neutral-400">
+                      (dibulatkan ke bawah)
+                    </span>
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1 border-b border-black/4 dark:border-white/6">
+                  <span className="text-neutral-500 dark:text-neutral-400">MOQ Awal</span>
+                  <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums">
+                    (500.000 ÷ Panjang) × Out{' '}
+                    <span className="font-sans font-normal text-[11px] text-neutral-400">
+                      (dibulatkan ke atas)
+                    </span>
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1">
+                  <span className="text-neutral-500 dark:text-neutral-400">MOQ Final</span>
+                  <span className="font-medium text-[#1C1B1A] dark:text-[#F2EFE9]">
+                    Dibulatkan ke atas per kelipatan <span className="font-mono font-semibold">50 pcs</span>
+                  </span>
+                </div>
+              </div>
+            </div>
 
-          <div className="p-2.5 sm:p-3.5 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-1 sm:space-y-1.5">
-            <h3 className="text-[10px] sm:text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
-              Berat, Tonase & Rp / Kg
-            </h3>
-            <ul className="text-[9.5px] sm:text-xs space-y-0.5 sm:space-y-1 text-neutral-600 dark:text-neutral-300 font-mono tabular-nums leading-tight">
-              <li>• Take-Up: B 1.35 · C 1.43 · E 1.25</li>
-              <li>• DW: Flute1 C (1.43) + Flute2 B (1.35)</li>
-              <li>• Berat/Pcs = (Luas × GSM) / 1.000</li>
-              <li>• Tonase = (Berat × Qty) / 1.000</li>
-              <li>• Rp/kg = Harga Pcs ÷ Berat Pcs (kg)</li>
-            </ul>
+            {/* 5. Berat, Tonase & Rp / Kg */}
+            <div className="flex flex-col justify-between p-4 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-3">
+              <div className="space-y-3">
+                <div className="pb-2 border-b border-black/6 dark:border-white/8">
+                  <h3 className="text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
+                    Berat, Tonase & Rp / Kg
+                  </h3>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                    Take-Faktor & rumus berat
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="px-2.5 py-2 rounded-md bg-[#F9F8F6] dark:bg-[#1D1B19] border border-black/5 dark:border-white/6 min-w-0">
+                    <span className="block text-[10px] leading-tight text-neutral-400 dark:text-neutral-500 truncate">
+                      Faktor Take-Up SW
+                    </span>
+                    <span className="block mt-0.5 font-mono text-[10.5px] xl:text-[11px] font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums whitespace-nowrap">
+                      B 1,35 · C 1,43 · E 1,25
+                    </span>
+                  </div>
+                  <div className="px-2.5 py-2 rounded-md bg-[#F9F8F6] dark:bg-[#1D1B19] border border-black/5 dark:border-white/6 min-w-0">
+                    <span className="block text-[10px] leading-tight text-neutral-400 dark:text-neutral-500 truncate">
+                      Faktor Take-Up DW
+                    </span>
+                    <span className="block mt-0.5 font-mono text-[10.5px] xl:text-[11px] font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums whitespace-nowrap">
+                      C 1,43 + B 1,35 (CB/F)
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 text-xs pt-0.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1 border-b border-black/4 dark:border-white/6">
+                  <span className="text-neutral-500 dark:text-neutral-400">Berat / Pcs (kg)</span>
+                  <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums">
+                    (Luas M² × Total Gramatur) ÷ 1.000
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1 border-b border-black/4 dark:border-white/6">
+                  <span className="text-neutral-500 dark:text-neutral-400">Tonase (ton)</span>
+                  <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums">
+                    (Berat / Pcs × Qty) ÷ 1.000
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1">
+                  <span className="text-neutral-500 dark:text-neutral-400">Nilai Rp / Kg</span>
+                  <span className="font-mono font-semibold text-[#C65D3B] tabular-nums">
+                    Harga / Pcs ÷ Berat / Pcs (kg)
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -417,7 +616,7 @@ export const MasterTableAndTests: React.FC<MasterTableAndTestsProps> = ({
                   02. Validated Unit Tests (SSOT Architecture)
                 </h3>
                 <p className="text-[10px] sm:text-[11px] text-neutral-400 dark:text-neutral-500">
-                  Verifikasi 3 skenario ekstrem System Blueprint (DW 5-Layer CB/F, Multiplier E/F + 275, Virtual Base M135).
+                  Verifikasi 3 skenario ekstrem System Blueprint (DW 5-Layer CB/F, Multiplier E/F + 275, PriceList M135).
                 </p>
               </div>
             </div>
