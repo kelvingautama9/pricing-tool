@@ -32,6 +32,7 @@ export interface StoredBatchItem {
   flute: FluteType;
   sheetLengthMm: number;
   sheetWidthMm: number;
+  marginPercent?: number;
   quantityPcs?: number;
 }
 
@@ -444,10 +445,18 @@ export function buildSmartRagAndPreCalcContext(
 
   const activeCust = customers.find((c) => c.id === selectedCustomerId) || null;
   const batchItems = readStoredBatchItems();
+  const isCustomBatchDiscountMode =
+    typeof window !== 'undefined' &&
+    localStorage.getItem('mypak_batch_discount_mode_v1') === 'custom';
 
   // 1. Pre-calculate ALL active Multi-Item rows with exact synced customer/margin logic
   const batchPreCalcLines: string[] = batchItems.map((item, idx) => {
-    const resolved = activeCust
+    const resolved = isCustomBatchDiscountMode
+      ? {
+          effectiveMarginPercent: typeof item.marginPercent === 'number' ? item.marginPercent : 0,
+          customerSpecial275EfOverrideActive: false,
+        }
+      : activeCust
       ? resolveCustomerEffectiveMargin(activeCust, {
           topLayer: item.topLayer,
           flute1Layer: item.flute === 'CB/F' ? item.flute1Layer || 'M125' : undefined,

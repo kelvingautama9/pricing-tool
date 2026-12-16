@@ -104,5 +104,31 @@ input {
   contain: paint layout;
 }
 
+/* Smooth hover morph from row number to animated delete trash icon */
+@keyframes trashMorphWiggle {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) rotate(-14deg);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.26) rotate(10deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.16) rotate(-7deg);
+  }
+  88% {
+    opacity: 1;
+    transform: scale(1.2) rotate(3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.18) rotate(0deg);
+  }
+}
 
-
+.row-delete-trigger:hover .row-delete-icon,
+.row-delete-trigger:focus-visible .row-delete-icon {
+  animation: trashMorphWiggle 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

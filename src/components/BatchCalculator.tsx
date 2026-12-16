@@ -38,23 +38,35 @@ type BatchColumnKey =
   | 'flute'
   | 'layers'
   | 'dimensions'
+  | 'disc'
   | 'moq'
   | 'hargaPcs'
+  | 'qty'
+  | 'totalBerat'
+  | 'totalHarga'
   | 'modifier'
   | 'hargaM2'
   | 'beratPcs'
   | 'rpPerKg'
   | 'actions';
 
+type BatchDiscountMode = 'global' | 'custom';
+
+const ORDER_ESTIMATION_COLS: BatchColumnKey[] = ['qty', 'totalBerat', 'totalHarga'];
+
 const BATCH_COLUMNS_META: Array<{ key: BatchColumnKey; label: string }> = [
   { key: 'flute', label: 'Flute' },
   { key: 'layers', label: 'Susunan Layer' },
   { key: 'dimensions', label: 'Dimensi (mm)' },
+  { key: 'disc', label: 'Disc' },
   { key: 'moq', label: 'MOQ' },
   { key: 'hargaPcs', label: 'Harga / Pcs' },
+  { key: 'qty', label: 'QTY' },
+  { key: 'totalBerat', label: 'Total Berat' },
+  { key: 'totalHarga', label: 'Total Harga' },
   { key: 'beratPcs', label: 'Berat / Pcs' },
   { key: 'rpPerKg', label: 'Rp / Kg' },
-  { key: 'modifier', label: 'Modifier %' },
+  { key: 'modifier', label: 'Lightweight %' },
   { key: 'hargaM2', label: 'Harga / M²' },
   { key: 'actions', label: 'Aksi' },
 ];
@@ -69,8 +81,12 @@ const DEFAULT_VISIBLE_COLUMNS: Record<BatchColumnKey, boolean> = {
   flute: true,
   layers: true,
   dimensions: true,
+  disc: true,
   moq: true,
   hargaPcs: true,
+  qty: true,
+  totalBerat: true,
+  totalHarga: true,
   beratPcs: true,
   rpPerKg: true,
   modifier: true,
@@ -81,6 +97,8 @@ const DEFAULT_VISIBLE_COLUMNS: Record<BatchColumnKey, boolean> = {
 const STORAGE_KEY_BATCH_ITEMS = 'mypak_batch_items_v2';
 const STORAGE_KEY_VISIBLE_COLS = 'mypak_batch_visible_cols_v1';
 const STORAGE_KEY_COL_ORDER = 'mypak_batch_col_order_v2';
+const STORAGE_KEY_DISCOUNT_MODE = 'mypak_batch_discount_mode_v1';
+const STORAGE_KEY_ORDER_ESTIMATION = 'mypak_batch_order_estimation_v1';
 
 type EditableCellColKey =
   | 'flute'
@@ -90,10 +108,16 @@ type EditableCellColKey =
   | 'flute2Layer'
   | 'botLayer'
   | 'sheetLengthMm'
-  | 'sheetWidthMm';
+  | 'sheetWidthMm'
+  | 'disc'
+  | 'qty';
 
 function formatWeightKg(kg: number): string {
   return kg.toFixed(4);
+}
+
+function formatTon(kg: number): string {
+  return `${(kg / 1000).toFixed(2)} ton`;
 }
 
 export interface BatchRowItem {
@@ -230,6 +254,23 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
     return DEFAULT_INITIAL_ITEMS;
   });
 
+  const [discountMode, setDiscountMode] = useState<BatchDiscountMode>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_DISCOUNT_MODE);
+      if (saved === 'custom' || saved === 'global') return saved;
+    } catch {
+      // ignore
+    }
+    return 'global';
+  });
+  const [orderEstimationMode, setOrderEstimationMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEY_ORDER_ESTIMATION) === 'true';
+    } catch {
+      // ignore
+    }
+    return false;
+  });
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [visibleColumns, setVisibleColumns] = useState<Record<BatchColumnKey, boolean>>(() => {
     try {
@@ -253,7 +294,30 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
             DEFAULT_COLUMN_ORDER.includes(k as BatchColumnKey)
           );
           const missing = DEFAULT_COLUMN_ORDER.filter((k) => !valid.includes(k));
-          return [...valid, ...missing];
+          const merged = [...valid];
+          for (const m of missing) {
+            if (m === 'disc') {
+              const dimIdx = merged.indexOf('dimensions');
+              if (dimIdx !== -1) {
+                merged.splice(dimIdx + 1, 0, 'disc');
+                continue;
+              }
+            }
+            if (ORDER_ESTIMATION_COLS.includes(m)) {
+              const anchorIdx =
+                m === 'qty'
+                  ? merged.indexOf('hargaPcs')
+                  : m === 'totalBerat'
+                  ? merged.indexOf('qty')
+                  : merged.indexOf('totalBerat');
+              if (anchorIdx !== -1) {
+                merged.splice(anchorIdx + 1, 0, m);
+                continue;
+              }
+            }
+            merged.push(m);
+          }
+          return merged;
         }
       }
     } catch {
@@ -277,7 +341,23 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
   );
   const [marginAppliedFeedback, setMarginAppliedFeedback] = useState(false);
 
-  // Persist custom column visibility & custom order
+  // Persist discount mode, order estimation mode, custom column visibility & custom order
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_DISCOUNT_MODE, discountMode);
+    } catch {
+      // ignore
+    }
+  }, [discountMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_ORDER_ESTIMATION, String(orderEstimationMode));
+    } catch {
+      // ignore
+    }
+  }, [orderEstimationMode]);
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY_VISIBLE_COLS, JSON.stringify(visibleColumns));
@@ -313,9 +393,43 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
     };
   }, [columnMenuOpen]);
 
+  const isColumnEnabledByMode = useCallback(
+    (k: BatchColumnKey) => {
+      if (k === 'disc' && discountMode !== 'custom') return false;
+      if (ORDER_ESTIMATION_COLS.includes(k) && !orderEstimationMode) return false;
+      return true;
+    },
+    [discountMode, orderEstimationMode]
+  );
+
+  const activeColumnOrder = useMemo(
+    () => columnOrder.filter(isColumnEnabledByMode),
+    [columnOrder, isColumnEnabledByMode]
+  );
+
+  const activeDefaultColumnOrder = useMemo(
+    () => DEFAULT_COLUMN_ORDER.filter(isColumnEnabledByMode),
+    [isColumnEnabledByMode]
+  );
+
+  const toggleOrderEstimationMode = () => {
+    setOrderEstimationMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setVisibleColumns((cols) => ({
+          ...cols,
+          qty: true,
+          totalBerat: true,
+          totalHarga: true,
+        }));
+      }
+      return next;
+    });
+  };
+
   const toggleColumnVisibility = (key: BatchColumnKey) => {
     setVisibleColumns((prev) => {
-      const activeCount = Object.values(prev).filter(Boolean).length;
+      const activeCount = activeColumnOrder.filter((k) => prev[k]).length;
       if (prev[key] && activeCount <= 1) return prev; // Keep at least 1 column visible
       return { ...prev, [key]: !prev[key] };
     });
@@ -337,18 +451,17 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
     []
   );
 
-  const moveColumnByStep = useCallback((key: BatchColumnKey, delta: -1 | 1) => {
-    setColumnOrder((prev) => {
-      const idx = prev.indexOf(key);
-      if (idx === -1) return prev;
+  const moveColumnByStep = useCallback(
+    (key: BatchColumnKey, delta: -1 | 1) => {
+      const idx = activeColumnOrder.indexOf(key);
+      if (idx === -1) return;
       const targetIdx = idx + delta;
-      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
-      const next = [...prev];
-      const [moved] = next.splice(idx, 1);
-      next.splice(targetIdx, 0, moved);
-      return next;
-    });
-  }, []);
+      if (targetIdx < 0 || targetIdx >= activeColumnOrder.length) return;
+      const targetKey = activeColumnOrder[targetIdx];
+      reorderColumns(key, targetKey, delta < 0 ? 'before' : 'after');
+    },
+    [activeColumnOrder, reorderColumns]
+  );
 
   const resetColumnsToDefault = () => {
     setVisibleColumns(DEFAULT_VISIBLE_COLUMNS);
@@ -356,30 +469,35 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
   };
 
   const orderedVisibleColumns = useMemo(
-    () => columnOrder.filter((key) => visibleColumns[key]),
-    [columnOrder, visibleColumns]
+    () => activeColumnOrder.filter((key) => visibleColumns[key]),
+    [activeColumnOrder, visibleColumns]
   );
 
   const visibleColCount = orderedVisibleColumns.length;
+  const totalActiveColCount = activeColumnOrder.length;
 
   const isCustomColumnOrder = useMemo(
-    () => columnOrder.some((key, idx) => key !== DEFAULT_COLUMN_ORDER[idx]),
-    [columnOrder]
+    () => activeColumnOrder.some((key, idx) => key !== activeDefaultColumnOrder[idx]),
+    [activeColumnOrder, activeDefaultColumnOrder]
   );
 
   // Dynamic logical order of all editable cells reflecting custom column order
   const dynamicEditableColOrder = useMemo<EditableCellColKey[]>(() => {
     const order: EditableCellColKey[] = [];
-    for (const colKey of columnOrder) {
+    for (const colKey of activeColumnOrder) {
       if (colKey === 'flute') order.push('flute');
       else if (colKey === 'layers') {
         order.push('topLayer', 'flute1Layer', 'midLayer', 'flute2Layer', 'botLayer');
       } else if (colKey === 'dimensions') {
         order.push('sheetLengthMm', 'sheetWidthMm');
+      } else if (colKey === 'disc') {
+        order.push('disc');
+      } else if (colKey === 'qty') {
+        order.push('qty');
       }
     }
     return order;
-  }, [columnOrder]);
+  }, [activeColumnOrder]);
 
   // Helper: get list of visible editable columns for a specific row (respects custom column order)
   const getRowEditableCols = useCallback(
@@ -397,6 +515,10 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
           cols.push('botLayer');
         } else if (colKey === 'dimensions') {
           cols.push('sheetLengthMm', 'sheetWidthMm');
+        } else if (colKey === 'disc') {
+          cols.push('disc');
+        } else if (colKey === 'qty') {
+          cols.push('qty');
         }
       }
       return cols;
@@ -529,22 +651,28 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       const flute1 = item.flute === 'CB/F' ? (item.flute1Layer || 'M125') : undefined;
       const flute2 = item.flute === 'CB/F' ? (item.flute2Layer || 'M125') : undefined;
 
-      const customerResolution = activeCustomer
-        ? resolveCustomerEffectiveMargin(activeCustomer, {
-            topLayer: item.topLayer,
-            flute1Layer: flute1,
-            midLayer: item.midLayer,
-            flute2Layer: flute2,
-            botLayer: item.botLayer,
-            flute: item.flute,
-          })
-        : null;
+      const customerResolution =
+        discountMode === 'global' && activeCustomer
+          ? resolveCustomerEffectiveMargin(activeCustomer, {
+              topLayer: item.topLayer,
+              flute1Layer: flute1,
+              midLayer: item.midLayer,
+              flute2Layer: flute2,
+              botLayer: item.botLayer,
+              flute: item.flute,
+            })
+          : null;
 
-      const effectiveMargin = customerResolution
-        ? customerResolution.effectiveMarginPercent
-        : typeof activeMarginPercent === 'number'
-        ? activeMarginPercent
-        : item.marginPercent || 0;
+      const effectiveMargin =
+        discountMode === 'custom'
+          ? Number.isFinite(item.marginPercent)
+            ? item.marginPercent
+            : 0
+          : customerResolution
+          ? customerResolution.effectiveMarginPercent
+          : typeof activeMarginPercent === 'number'
+          ? activeMarginPercent
+          : item.marginPercent || 0;
 
       const pricingInput: PricingInput = {
         flute: item.flute,
@@ -575,21 +703,30 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
         customerResolution,
       };
     });
-  }, [items, activeCustomer, activeMarginPercent]);
+  }, [items, activeCustomer, activeMarginPercent, discountMode]);
 
-  // Aggregate stats
+  // Aggregate stats (for order estimation Grand Total SUM, WhatsApp & Excel)
   const aggregateStats = useMemo(() => {
     const totalItems = calculatedRows.length;
     let totalPcs = 0;
     let totalTonaseKg = 0;
+    let totalOrderRp = 0;
     let sumHargaPcs = 0;
     let countHargaPcs = 0;
     let sumRpPerKg = 0;
     let countRpPerKg = 0;
 
     calculatedRows.forEach(({ item, result }) => {
-      if (item.quantityPcs) totalPcs += item.quantityPcs;
-      if (result.weightResult?.tonaseKg) totalTonaseKg += result.weightResult.tonaseKg;
+      const qty = item.quantityPcs && item.quantityPcs > 0 ? item.quantityPcs : 0;
+      if (qty > 0) {
+        totalPcs += qty;
+        if (result.weightResult?.tonaseKg && result.weightResult.tonaseKg > 0) {
+          totalTonaseKg += result.weightResult.tonaseKg;
+        }
+        if (result.totalOrderRp && result.totalOrderRp > 0) {
+          totalOrderRp += result.totalOrderRp;
+        }
+      }
       if (result.hargaPerSheetRp !== undefined) {
         sumHargaPcs += result.hargaPerSheetRp;
         countHargaPcs++;
@@ -604,6 +741,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       totalItems,
       totalPcs,
       totalTonaseKg,
+      totalOrderRp,
       avgHargaPcs: countHargaPcs > 0 ? Math.round(sumHargaPcs / countHargaPcs) : 0,
       avgRpPerKg: countRpPerKg > 0 ? Math.round(sumRpPerKg / countRpPerKg) : 0,
     };
@@ -620,7 +758,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       botLayer: 'M125',
       sheetLengthMm: 0,
       sheetWidthMm: 0,
-      marginPercent: globalMarginValue,
+      marginPercent: discountMode === 'custom' ? 0 : globalMarginValue,
     };
     const nextRowIndex = items.length;
     saveItems([...items, newItem]);
@@ -632,10 +770,12 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
     });
   };
 
-  // Handler: Apply global margin/discount to all items (100% synced with Kalkulator Utama)
+  // Handler: Apply margin/discount (global synced in Keseluruhan mode, or bulk-fill all rows in Custom mode)
   const handleApplyGlobalMargin = (margin: number) => {
-    onSelectCustomer?.(null);
-    onChangeMarginPercent?.(margin);
+    if (discountMode === 'global') {
+      onSelectCustomer?.(null);
+      onChangeMarginPercent?.(margin);
+    }
     setGlobalMarginValue(margin);
     setCustomMarginInput(margin.toString());
     const updated = items.map((item) => ({
@@ -731,7 +871,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
             ? `${item.sheetLengthMm} × ${item.sheetWidthMm} mm (${result.areaPerSheetM2 ? result.areaPerSheetM2.toFixed(5) : 0} M²)`
             : '-'
         }`,
-        `   • Modifier : ${modText} (Base: ${formatRupiah(result.basePrice)})`,
+        `   • Lightweight : ${modText} (Base: ${formatRupiah(result.basePrice)})`,
         `   • Harga/M² : ${formatRupiah(result.hargaBersihPerM2)}`,
         `   • *Harga/Pcs: ${result.hargaPerSheetRp !== undefined ? formatRupiah(result.hargaPerSheetRp) : '-'}*`,
         result.weightResult
@@ -746,8 +886,15 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
 
     lines.push(
       `*RINGKASAN ESTIMASI:*`,
-      aggregateStats.totalPcs > 0 ? `• Total Estimasi Qty  : ${aggregateStats.totalPcs.toLocaleString('id-ID')} pcs` : '',
-      aggregateStats.totalTonaseKg > 0 ? `• Total Tonase        : ${aggregateStats.totalTonaseKg.toLocaleString('id-ID', { maximumFractionDigits: 1 })} kg (${(aggregateStats.totalTonaseKg / 1000).toFixed(3)} Ton)` : '',
+      aggregateStats.totalPcs > 0
+        ? `• Total Qty Order     : ${aggregateStats.totalPcs.toLocaleString('id-ID')} pcs`
+        : '',
+      aggregateStats.totalTonaseKg > 0
+        ? `• Total Berat Order   : ${formatTon(aggregateStats.totalTonaseKg)}`
+        : '',
+      aggregateStats.totalOrderRp > 0
+        ? `• *Total Harga (exc PPN): ${formatRupiah(aggregateStats.totalOrderRp)}*`
+        : '',
       `\n*Dihitung otomatis via MYPAK Pricing Engine*`
     );
 
@@ -774,16 +921,16 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
         'Panjang (mm)': item.sheetLengthMm,
         'Lebar (mm)': item.sheetWidthMm,
         'Luas (M²)': result.areaPerSheetM2 ? Number(result.areaPerSheetM2.toFixed(5)) : 0,
-        'Modifier (%)': `${result.totalAdditiveModifierPercent > 0 ? '+' : ''}${result.totalAdditiveModifierPercent}%`,
+        'Lightweight (%)': `${result.totalAdditiveModifierPercent > 0 ? '+' : ''}${result.totalAdditiveModifierPercent}%`,
         'Base Rp/M²': result.basePrice,
         'Harga Bersih M²': result.hargaBersihPerM2,
         'Harga/Pcs (Rp)': result.hargaPerSheetRp || 0,
-        'Berat/Pcs (g)': result.weightResult?.beratPerPcsGram || 0,
         'Berat/Pcs (kg)': result.weightResult?.beratPerPcsKg || 0,
         'Rp/Kg': result.weightResult?.rpPerKg || 0,
         'MOQ (pcs)': result.moqResult?.roundedMoq || 0,
-        'Estimasi Qty': item.quantityPcs || 0,
-        'Estimasi Tonase (kg)': result.weightResult?.tonaseKg || 0,
+        'QTY (pcs)': item.quantityPcs || 0,
+        'Total Berat (kg)': item.quantityPcs && item.quantityPcs > 0 ? result.weightResult?.tonaseKg || 0 : 0,
+        'Total Harga exc PPN (Rp)': item.quantityPcs && item.quantityPcs > 0 ? result.totalOrderRp || 0 : 0,
       };
     });
 
@@ -810,16 +957,6 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
 
         {/* Toolbar Action Buttons */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 self-start sm:self-auto">
-          {/* Add Row Button */}
-          <button
-            type="button"
-            onClick={handleAddRow}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#C65D3B] hover:bg-[#b04f30] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Tambah Baris</span>
-          </button>
-
           {/* Copy for WhatsApp */}
           <button
             type="button"
@@ -862,8 +999,8 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
             <span className="hidden sm:inline text-[11px]">Contoh</span>
           </button>
 
-          {/* Custom Column Visibility & Order Filter */}
-          <div className="relative hidden md:block" ref={columnMenuRef}>
+          {/* Custom Column Visibility, Order Filter & Estimasi Order Mode */}
+          <div className="relative" ref={columnMenuRef}>
             <button
               type="button"
               onClick={() => setColumnMenuOpen((prev) => !prev)}
@@ -871,18 +1008,19 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
               aria-haspopup="menu"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
                 columnMenuOpen ||
-                visibleColCount < BATCH_COLUMNS_META.length ||
+                orderEstimationMode ||
+                visibleColCount < totalActiveColCount ||
                 isCustomColumnOrder
                   ? 'bg-[#C65D3B]/10 border-[#C65D3B]/35 text-[#C65D3B]'
                   : 'bg-[#1C1B1A]/6 dark:bg-white/8 hover:bg-[#1C1B1A]/10 dark:hover:bg-white/12 text-[#1C1B1A] dark:text-[#F2EFE9] border-black/8 dark:border-white/10'
               }`}
-              title="Atur tampilkan, sembunyikan, dan urutan posisi kolom tabel"
+              title="Atur mode estimasi order, tampilkan/sembunyikan, dan urutan kolom"
             >
               <Columns3 className="w-3.5 h-3.5" />
               <span>
                 Kolom
-                {visibleColCount < BATCH_COLUMNS_META.length
-                  ? ` (${visibleColCount}/${BATCH_COLUMNS_META.length})`
+                {visibleColCount < totalActiveColCount
+                  ? ` (${visibleColCount}/${totalActiveColCount})`
                   : ''}
               </span>
             </button>
@@ -896,7 +1034,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                   <span className="text-[11px] font-semibold text-[#1C1B1A] dark:text-[#F2EFE9]">
                     Filter &amp; Urutan Kolom
                   </span>
-                  {(visibleColCount < BATCH_COLUMNS_META.length || isCustomColumnOrder) && (
+                  {(visibleColCount < totalActiveColCount || isCustomColumnOrder) && (
                     <button
                       type="button"
                       onClick={resetColumnsToDefault}
@@ -907,8 +1045,41 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                   )}
                 </div>
 
-                <div className="py-1 max-h-80 overflow-y-auto custom-scrollbar">
-                  {columnOrder.map((colKey, idx) => {
+                {/* Mode Estimasi Order Toggle (Default OFF: QTY, Total Berat, Total Harga + Grand Total SUM) */}
+                <div className="px-2.5 py-2 border-b border-black/6 dark:border-white/8">
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={orderEstimationMode}
+                    onClick={toggleOrderEstimationMode}
+                    className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] leading-tight">
+                        Estimasi Total Order
+                      </div>
+                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                        QTY · Total Berat · Total Harga
+                      </div>
+                    </div>
+                    <span
+                      className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                        orderEstimationMode
+                          ? 'bg-[#C65D3B]'
+                          : 'bg-black/15 dark:bg-white/20'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
+                          orderEstimationMode ? 'translate-x-3.5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                </div>
+
+                <div className="hidden md:block py-1 max-h-80 overflow-y-auto custom-scrollbar">
+                  {activeColumnOrder.map((colKey, idx) => {
                     const checked = visibleColumns[colKey];
                     const isLastRemaining = checked && visibleColCount <= 1;
                     return (
@@ -993,7 +1164,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                           </button>
                           <button
                             type="button"
-                            disabled={idx === columnOrder.length - 1}
+                            disabled={idx === activeColumnOrder.length - 1}
                             onClick={() => moveColumnByStep(colKey, 1)}
                             title="Geser ke kanan"
                             aria-label={`Geser kolom ${BATCH_COLUMN_LABEL_MAP[colKey]} ke kanan`}
@@ -1013,26 +1184,63 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       </div>
 
       {/* ========================================================= */}
-      {/* 2. Acuan Diskon / Margin Global & Customer (Synced)       */}
+      {/* 2. Acuan Diskon (Mode Keseluruhan / Custom Per Baris)     */}
       {/* ========================================================= */}
       <div className="p-2.5 sm:p-3 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <span className="text-xs font-semibold text-[#1C1B1A] dark:text-[#F2EFE9]">
-              Acuan Diskon / Margin Global
+              Acuan Diskon
             </span>
-            {activeCustomer ? (
+
+            {/* 2-Mode Switcher: Keseluruhan (default) vs Custom per baris */}
+            <div
+              role="radiogroup"
+              aria-label="Mode hitungan diskon"
+              className="inline-flex items-center bg-black/5 dark:bg-white/8 p-0.5 rounded-md border border-black/6 dark:border-white/10 text-[11px] font-medium"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={discountMode === 'global'}
+                onClick={() => setDiscountMode('global')}
+                className={`px-2.5 py-0.5 rounded-xs transition-colors cursor-pointer ${
+                  discountMode === 'global'
+                    ? 'bg-[#FFFFFF] dark:bg-[#2A2623] text-[#C65D3B] font-semibold shadow-2xs'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:text-[#1C1B1A] dark:hover:text-white'
+                }`}
+              >
+                Keseluruhan
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={discountMode === 'custom'}
+                onClick={() => setDiscountMode('custom')}
+                className={`px-2.5 py-0.5 rounded-xs transition-colors cursor-pointer ${
+                  discountMode === 'custom'
+                    ? 'bg-[#FFFFFF] dark:bg-[#2A2623] text-[#C65D3B] font-semibold shadow-2xs'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:text-[#1C1B1A] dark:hover:text-white'
+                }`}
+              >
+                Custom
+              </button>
+            </div>
+
+            {discountMode === 'global' && activeCustomer && (
               <span className="px-2 py-0.5 rounded-xs bg-[#C65D3B]/12 text-[#C65D3B] font-mono text-[10.5px] font-bold">
                 {activeCustomer.name} (SW: {activeCustomer.swMarginPercent > 0 ? `+${activeCustomer.swMarginPercent}%` : `${activeCustomer.swMarginPercent}%`} · 275/EF: {activeCustomer.dwMarginPercent > 0 ? `+${activeCustomer.dwMarginPercent}%` : `${activeCustomer.dwMarginPercent}%`})
-              </span>
-            ) : (
-              <span className="text-[11px] text-neutral-500 dark:text-neutral-400 hidden md:inline">
-                (Tersinkronisasi dengan Kalkulator Utama)
               </span>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {discountMode === 'custom' && (
+              <span className="text-[11px] text-neutral-500 dark:text-neutral-400 hidden lg:inline">
+                Isi cepat semua:
+              </span>
+            )}
+
             {/* Quick Chips (Ringkas: -5%, -2.5%, 0%, +5%, +7.5%) */}
             <div className="flex flex-wrap items-center gap-1 bg-black/4 dark:bg-white/6 p-0.5 rounded-md border border-black/6 dark:border-white/8 text-[11px] font-mono">
               {[-5, -2.5, 0, 5, 7.5].map((pct) => (
@@ -1041,7 +1249,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                   type="button"
                   onClick={() => handleApplyGlobalMargin(pct)}
                   className={`px-2 py-0.5 rounded-xs transition-colors cursor-pointer ${
-                    !activeCustomer && globalMarginValue === pct
+                    discountMode === 'global' && !activeCustomer && globalMarginValue === pct
                       ? 'bg-[#C65D3B] text-white font-bold shadow-2xs'
                       : 'text-neutral-600 dark:text-neutral-400 hover:text-[#1C1B1A] dark:hover:text-white'
                   }`}
@@ -1051,7 +1259,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
               ))}
             </div>
 
-            {/* Custom Input + Button + Customer Picker */}
+            {/* Custom Input + Button + Customer Picker (Customer Picker shown in Keseluruhan mode) */}
             <div className="flex items-center gap-1.5">
               <div className="relative flex items-center">
                 <input
@@ -1066,7 +1274,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                     }
                   }}
                   placeholder="0"
-                  aria-label="Input persentase margin atau diskon global"
+                  aria-label="Input persentase diskon"
                   className="w-16 px-2 py-1 text-center text-xs font-mono font-bold rounded-md bg-black/4 dark:bg-white/6 border border-black/10 dark:border-white/12 text-[#1C1B1A] dark:text-[#F2EFE9] focus:border-[#C65D3B] outline-hidden"
                 />
                 <span className="absolute right-1.5 text-xs font-mono text-neutral-400 pointer-events-none">
@@ -1085,21 +1293,26 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                 <span>Terapkan</span>
               </button>
 
-              {onSelectCustomer && onAddCustomer && onUpdateCustomer && onDeleteCustomer && onBulkImportCustomers && (
-                <CustomerDiscountPicker
-                  customers={customers}
-                  selectedCustomerId={selectedCustomerId}
-                  onSelectCustomer={(cust) => {
-                    onSelectCustomer(cust);
-                    setMarginAppliedFeedback(true);
-                    setTimeout(() => setMarginAppliedFeedback(false), 2500);
-                  }}
-                  onAddCustomer={onAddCustomer}
-                  onUpdateCustomer={onUpdateCustomer}
-                  onDeleteCustomer={onDeleteCustomer}
-                  onBulkImportCustomers={onBulkImportCustomers}
-                />
-              )}
+              {discountMode === 'global' &&
+                onSelectCustomer &&
+                onAddCustomer &&
+                onUpdateCustomer &&
+                onDeleteCustomer &&
+                onBulkImportCustomers && (
+                  <CustomerDiscountPicker
+                    customers={customers}
+                    selectedCustomerId={selectedCustomerId}
+                    onSelectCustomer={(cust) => {
+                      onSelectCustomer(cust);
+                      setMarginAppliedFeedback(true);
+                      setTimeout(() => setMarginAppliedFeedback(false), 2500);
+                    }}
+                    onAddCustomer={onAddCustomer}
+                    onUpdateCustomer={onUpdateCustomer}
+                    onDeleteCustomer={onDeleteCustomer}
+                    onBulkImportCustomers={onBulkImportCustomers}
+                  />
+                )}
             </div>
           </div>
         </div>
@@ -1107,36 +1320,12 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
           <div className="mt-2 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
             <Check className="w-3.5 h-3.5" />
             <span>
-              {activeCustomer
+              {discountMode === 'global' && activeCustomer
                 ? `Acuan Customer ${activeCustomer.name} (Proteksi Anti-Double-Count 275/EF) diterapkan ke seluruh ${items.length} item!`
-                : `Diskon/Margin ${globalMarginValue > 0 ? `+${globalMarginValue}%` : `${globalMarginValue}%`} berhasil diterapkan ke seluruh ${items.length} item!`}
+                : `Diskon ${globalMarginValue > 0 ? `+${globalMarginValue}%` : `${globalMarginValue}%`} diterapkan ke seluruh ${items.length} item!`}
             </span>
           </div>
         )}
-      </div>
-
-      {/* ========================================================= */}
-      {/* 3. Top Metric Statistics Strip                            */}
-      {/* ========================================================= */}
-      <div className="grid grid-cols-2 gap-2 sm:gap-3">
-        <div className="p-2.5 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 shadow-2xs">
-          <div className="text-[10px] sm:text-[11px] text-neutral-500 dark:text-neutral-400 font-sans">
-            Total Item
-          </div>
-          <div className="text-base sm:text-lg font-bold font-mono text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums mt-0.5">
-            {aggregateStats.totalItems} <span className="text-xs font-normal text-neutral-400">Item</span>
-          </div>
-        </div>
-
-        <div className="p-2.5 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 shadow-2xs">
-          <div className="text-[10px] sm:text-[11px] text-neutral-500 dark:text-neutral-400 font-sans">
-            Total Tonase Estimasi
-          </div>
-          <div className="text-base sm:text-lg font-bold font-mono text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums mt-0.5">
-            {(aggregateStats.totalTonaseKg / 1000).toFixed(2)}{' '}
-            <span className="text-xs font-normal text-neutral-400">Ton</span>
-          </div>
-        </div>
       </div>
 
       {/* ========================================================= */}
@@ -1179,6 +1368,11 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                         className: 'min-w-[134px] px-2 text-center',
                         justify: 'justify-center',
                       },
+                      disc: {
+                        label: 'Disc',
+                        className: 'min-w-[74px] w-[78px] px-1.5 text-center',
+                        justify: 'justify-center',
+                      },
                       moq: {
                         label: 'MOQ',
                         className: 'min-w-[64px] px-2 text-center',
@@ -1190,8 +1384,23 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                           'min-w-[116px] px-2.5 text-right bg-[#C65D3B]/10 dark:bg-[#C65D3B]/20 font-bold text-[#C65D3B]',
                         justify: 'justify-end',
                       },
+                      qty: {
+                        label: 'QTY',
+                        className: 'min-w-[78px] w-[84px] px-1.5 text-center',
+                        justify: 'justify-center',
+                      },
+                      totalBerat: {
+                        label: 'Total Berat',
+                        className: 'min-w-[96px] px-2 text-right',
+                        justify: 'justify-end',
+                      },
+                      totalHarga: {
+                        label: 'Total Harga',
+                        className: 'min-w-[118px] px-2.5 text-right font-bold text-[#1C1B1A] dark:text-[#F2EFE9]',
+                        justify: 'justify-end',
+                      },
                       modifier: {
-                        label: 'Modifier %',
+                        label: 'Lightweight %',
                         className: 'min-w-[78px] px-2 text-center',
                         justify: 'justify-center',
                       },
@@ -1291,9 +1500,26 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                       key={item.id}
                       className="hover:bg-[#F8F7F5] dark:hover:bg-[#1A1816] transition-colors group"
                     >
-                      {/* Row No */}
-                      <td className="py-1.5 px-2 text-center text-neutral-400 border-r border-black/6 dark:border-white/6 font-bold text-[10px]">
-                        {rowNumber}
+                      {/* Row No (Hover morphs smoothly into animated delete trash button) */}
+                      <td className="py-1 px-1 text-center text-neutral-400 border-r border-black/6 dark:border-white/6 font-bold text-[10px] w-[36px]">
+                        {items.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteRow(item.id)}
+                            aria-label={`Hapus baris ${rowNumber}`}
+                            title={`Hapus baris ${rowNumber}`}
+                            className="row-delete-trigger group/num relative inline-flex items-center justify-center w-7 h-7 rounded-sm focus-visible:outline-hidden active:scale-90 transition-transform duration-150 cursor-pointer"
+                          >
+                            <span className="transition-all duration-200 ease-out group-hover/num:opacity-0 group-hover/num:scale-50 group-focus-visible/num:opacity-0 group-focus-visible/num:scale-50 select-none">
+                              {rowNumber}
+                            </span>
+                            <Trash2 className="row-delete-icon absolute w-[17px] h-[17px] text-rose-600 dark:text-rose-400 opacity-0 scale-50 pointer-events-none transition-opacity duration-150" />
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center justify-center w-7 h-7 select-none">
+                            {rowNumber}
+                          </span>
+                        )}
                       </td>
 
                       {orderedVisibleColumns.map((colKey, colIdx) => {
@@ -1475,6 +1701,39 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                               </td>
                             );
 
+                          case 'disc':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-1.5 ${borderClass} text-center`}
+                              >
+                                <ExcelNumberCell
+                                  value={item.marginPercent}
+                                  onChange={(num) =>
+                                    handleUpdateField(item.id, 'marginPercent', num)
+                                  }
+                                  onNavigate={(dir) =>
+                                    handleNavigateGrid(rowIdx, 'disc', dir)
+                                  }
+                                  registerRef={registerCellRef(rowIdx, 'disc')}
+                                  ariaLabel="Diskon custom baris dalam persen"
+                                  placeholder="0%"
+                                  allowNegative={true}
+                                  allowDecimal={true}
+                                  showZero={true}
+                                  formatReadyValue={(v) => (v > 0 ? `+${v}%` : `${v}%`)}
+                                  valueColorClass={
+                                    item.marginPercent < 0
+                                      ? 'text-red-700 dark:text-red-400'
+                                      : item.marginPercent > 0
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-[#1C1B1A] dark:text-[#F2EFE9]'
+                                  }
+                                  className="w-[62px]"
+                                />
+                              </td>
+                            );
+
                           case 'moq':
                             return (
                               <td
@@ -1498,6 +1757,89 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                                     ? formatRupiah(result.hargaPerSheetRp)
                                     : '-'}
                                 </span>
+                              </td>
+                            );
+
+                          case 'qty': {
+                            const moqVal = result.moqResult?.roundedMoq || 0;
+                            const isUnderMoq = Boolean(
+                              item.quantityPcs &&
+                                item.quantityPcs > 0 &&
+                                moqVal > 0 &&
+                                item.quantityPcs < moqVal
+                            );
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-1.5 ${borderClass} text-center`}
+                                title={
+                                  isUnderMoq
+                                    ? `Qty di bawah MOQ (min. ${moqVal.toLocaleString('id-ID')} pcs)`
+                                    : undefined
+                                }
+                              >
+                                <div className="inline-flex flex-col items-center">
+                                  <ExcelNumberCell
+                                    value={item.quantityPcs || 0}
+                                    onChange={(num) =>
+                                      handleUpdateField(
+                                        item.id,
+                                        'quantityPcs',
+                                        num > 0 ? num : undefined
+                                      )
+                                    }
+                                    onNavigate={(dir) => handleNavigateGrid(rowIdx, 'qty', dir)}
+                                    registerRef={registerCellRef(rowIdx, 'qty')}
+                                    ariaLabel="Jumlah order dalam pcs"
+                                    placeholder="Qty"
+                                    valueColorClass={
+                                      isUnderMoq
+                                        ? 'text-amber-700 dark:text-amber-400'
+                                        : undefined
+                                    }
+                                    className={`w-[66px] ${
+                                      isUnderMoq
+                                        ? 'border-amber-500/70 bg-amber-500/10 dark:bg-amber-500/15'
+                                        : ''
+                                    }`}
+                                  />
+                                  {isUnderMoq && (
+                                    <span className="mt-0.5 text-[9.5px] font-sans font-semibold text-amber-700 dark:text-amber-400 leading-none whitespace-nowrap">
+                                      &lt; MOQ
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                            );
+                          }
+
+                          case 'totalBerat':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-2 text-right ${borderClass} text-neutral-700 dark:text-neutral-300 font-medium whitespace-nowrap`}
+                              >
+                                {item.quantityPcs &&
+                                item.quantityPcs > 0 &&
+                                result.weightResult &&
+                                result.weightResult.tonaseKg > 0
+                                  ? formatTon(result.weightResult.tonaseKg)
+                                  : '-'}
+                              </td>
+                            );
+
+                          case 'totalHarga':
+                            return (
+                              <td
+                                key={colKey}
+                                className={`py-1.5 px-2.5 text-right ${borderClass} font-bold text-[#1C1B1A] dark:text-[#F2EFE9] whitespace-nowrap`}
+                              >
+                                {item.quantityPcs &&
+                                item.quantityPcs > 0 &&
+                                result.totalOrderRp !== undefined &&
+                                result.totalOrderRp > 0
+                                  ? formatRupiah(result.totalOrderRp)
+                                  : '-'}
                               </td>
                             );
 
@@ -1563,7 +1905,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                                       onOpenInSingleCalculator(
                                         pricingInput,
                                         item.name,
-                                        selectedCustomerId
+                                        discountMode === 'custom' ? null : selectedCustomerId
                                       )
                                     }
                                     className="p-1 rounded-xs text-neutral-500 hover:text-[#C65D3B] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
@@ -1579,15 +1921,6 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                                   >
                                     <Copy className="w-3.5 h-3.5" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    disabled={items.length <= 1}
-                                    onClick={() => handleDeleteRow(item.id)}
-                                    className="p-1 rounded-xs text-neutral-400 hover:text-rose-600 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                                    title="Hapus baris"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
                                 </div>
                               </td>
                             );
@@ -1599,6 +1932,37 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
               </tbody>
             </table>
           </div>
+
+          {/* Automatic Simple Grand Total SUM directly beneath table rows (only when Estimasi Total Order mode is active) */}
+          {orderEstimationMode && (
+            <div className="border-t border-black/10 dark:border-white/10 bg-[#FAF9F6] dark:bg-[#1B1917] px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5 text-xs">
+              <span className="font-semibold text-neutral-600 dark:text-neutral-300">
+                Grand Total Order
+              </span>
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-1 font-mono tabular-nums">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="font-sans text-[11px] text-neutral-500 dark:text-neutral-400">
+                    Total Berat Order:
+                  </span>
+                  <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9]">
+                    {aggregateStats.totalTonaseKg > 0
+                      ? formatTon(aggregateStats.totalTonaseKg)
+                      : '0.00 ton'}
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="font-sans text-[11px] text-neutral-500 dark:text-neutral-400">
+                    Total Harga (exc PPN):
+                  </span>
+                  <span className="font-extrabold text-[13px] text-[#C65D3B]">
+                    {aggregateStats.totalOrderRp > 0
+                      ? formatRupiah(aggregateStats.totalOrderRp)
+                      : 'Rp 0'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1821,6 +2185,31 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                 </div>
               </div>
 
+              {/* Per-Row Disc input on mobile when Custom mode is active */}
+              {discountMode === 'custom' && (
+                <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md bg-[#F8F7F5] dark:bg-[#1A1816] text-xs font-mono">
+                  <span className="text-[10px] text-neutral-500">Disc (%):</span>
+                  <div className="relative flex items-center">
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={item.marginPercent}
+                      onChange={(e) => {
+                        const parsed = parseFloat(e.target.value);
+                        handleUpdateField(
+                          item.id,
+                          'marginPercent',
+                          Number.isFinite(parsed) ? parsed : 0
+                        );
+                      }}
+                      aria-label="Diskon custom baris dalam persen"
+                      className="w-20 px-2 py-0.5 rounded-xs bg-white dark:bg-[#22201E] border border-black/10 dark:border-white/12 text-center font-bold text-[#1C1B1A] dark:text-[#F2EFE9] text-xs"
+                    />
+                    <span className="ml-1 text-[10px] text-neutral-400">%</span>
+                  </div>
+                </div>
+              )}
+
               {/* Merged Prominent Output Box (HARGA/PCS, MODIFIER, RP/KG, MOQ) */}
               <div className="p-2.5 rounded-md bg-[#C65D3B]/10 dark:bg-[#C65D3B]/20 border border-[#C65D3B]/25 space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -1836,7 +2225,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                   </div>
 
                   <div className="text-right">
-                    <span className="text-[10px] text-neutral-500 block">Modifier:</span>
+                    <span className="text-[10px] text-neutral-500 block">Lightweight:</span>
                     <span className={`text-xs font-mono ${modColorClass}`}>
                       {modSign}
                       {result.totalAdditiveModifierPercent}%
@@ -1873,12 +2262,80 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                 </div>
               </div>
 
+              {/* Order Estimation (QTY, Total Berat, Total Harga) on mobile when active */}
+              {orderEstimationMode && (() => {
+                const mobileMoq = result.moqResult?.roundedMoq || 0;
+                const mobileUnderMoq = Boolean(
+                  item.quantityPcs &&
+                    item.quantityPcs > 0 &&
+                    mobileMoq > 0 &&
+                    item.quantityPcs < mobileMoq
+                );
+                return (
+                  <div className="p-2 rounded-md bg-[#F8F7F5] dark:bg-[#1A1816] border border-black/6 dark:border-white/8 space-y-1.5 text-xs font-mono tabular-nums">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-sans text-neutral-500 block">
+                          QTY Order (pcs):
+                        </span>
+                        {mobileUnderMoq && (
+                          <span className="text-[10px] font-sans font-semibold text-amber-700 dark:text-amber-400">
+                            Di bawah MOQ (min. {mobileMoq.toLocaleString('id-ID')})
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        min="0"
+                        value={item.quantityPcs || ''}
+                        onChange={(e) => {
+                          const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                          handleUpdateField(item.id, 'quantityPcs', val > 0 ? val : undefined);
+                        }}
+                        placeholder="Qty"
+                        aria-label="Jumlah order dalam pcs"
+                        className={`w-24 px-2 py-0.5 rounded-xs border text-center font-bold text-xs ${
+                          mobileUnderMoq
+                            ? 'bg-amber-500/10 border-amber-500/70 text-amber-800 dark:text-amber-300'
+                            : 'bg-white dark:bg-[#22201E] border-black/10 dark:border-white/12 text-[#1C1B1A] dark:text-[#F2EFE9]'
+                        }`}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] pt-1 border-t border-black/6 dark:border-white/8">
+                      <span className="text-neutral-500 font-sans text-[10px]">
+                        Total Berat:{' '}
+                        <strong className="font-mono text-[#1C1B1A] dark:text-[#F2EFE9]">
+                          {item.quantityPcs &&
+                          item.quantityPcs > 0 &&
+                          result.weightResult &&
+                          result.weightResult.tonaseKg > 0
+                            ? formatTon(result.weightResult.tonaseKg)
+                            : '-'}
+                        </strong>
+                      </span>
+                      <span className="font-bold text-[#C65D3B]">
+                        {item.quantityPcs &&
+                        item.quantityPcs > 0 &&
+                        result.totalOrderRp !== undefined &&
+                        result.totalOrderRp > 0
+                          ? formatRupiah(result.totalOrderRp)
+                          : '-'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Row Action Footer */}
               <div className="pt-1 flex items-center justify-end">
                 <button
                   type="button"
                   onClick={() =>
-                    onOpenInSingleCalculator(pricingInput, item.name, selectedCustomerId)
+                    onOpenInSingleCalculator(
+                      pricingInput,
+                      item.name,
+                      discountMode === 'custom' ? null : selectedCustomerId
+                    )
                   }
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xs bg-[#1C1B1A]/8 dark:bg-white/10 hover:bg-[#C65D3B] hover:text-white text-[#1C1B1A] dark:text-[#F2EFE9] text-xs font-semibold transition-colors cursor-pointer"
                 >
@@ -1889,6 +2346,31 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
             </div>
           );
         })}
+
+        {/* Mobile Grand Total Order SUM strip (only when Estimasi Total Order mode is active) */}
+        {orderEstimationMode && (
+          <div className="px-3 py-2.5 rounded-lg bg-[#FAF9F6] dark:bg-[#1B1917] border border-black/10 dark:border-white/10 space-y-1 text-xs">
+            <div className="font-semibold text-neutral-600 dark:text-neutral-300">
+              Grand Total Order
+            </div>
+            <div className="flex items-center justify-between font-mono tabular-nums">
+              <span className="font-sans text-[11px] text-neutral-500">Total Berat Order:</span>
+              <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9]">
+                {aggregateStats.totalTonaseKg > 0
+                  ? formatTon(aggregateStats.totalTonaseKg)
+                  : '0.00 ton'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between font-mono tabular-nums">
+              <span className="font-sans text-[11px] text-neutral-500">Total Harga (exc PPN):</span>
+              <span className="font-extrabold text-sm text-[#C65D3B]">
+                {aggregateStats.totalOrderRp > 0
+                  ? formatRupiah(aggregateStats.totalOrderRp)
+                  : 'Rp 0'}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ========================================================= */}

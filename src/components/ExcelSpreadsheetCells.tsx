@@ -40,8 +40,10 @@ export const ExcelSelectCell: React.FC<ExcelSelectCellProps> = ({
 }) => {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const typeBufferRef = useRef<string>('');
   const typeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
 
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIdx, setHighlightedIdx] = useState<number>(() =>
@@ -50,10 +52,17 @@ export const ExcelSelectCell: React.FC<ExcelSelectCellProps> = ({
       options.findIndex((o) => o.id === value)
     )
   );
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number; minWidth: number; flipUp: boolean }>({
+  const [menuPos, setMenuPos] = useState<{
+    top: number;
+    left: number;
+    minWidth: number;
+    maxHeight: number;
+    flipUp: boolean;
+  }>({
     top: 0,
     left: 0,
     minWidth: 84,
+    maxHeight: 240,
     flipUp: false,
   });
 
@@ -70,16 +79,38 @@ export const ExcelSelectCell: React.FC<ExcelSelectCellProps> = ({
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const estimatedHeight = Math.min(options.length * 30 + 12, 260);
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const flipUp = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
+    const viewportMargin = 10;
+    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - viewportMargin);
+    const spaceAbove = Math.max(0, rect.top - viewportMargin);
+    const flipUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+    const availableSpace = flipUp ? spaceAbove : spaceBelow;
+    const maxHeight = Math.max(96, Math.min(260, availableSpace));
 
     setMenuPos({
       top: flipUp ? rect.top - 4 : rect.bottom + 4,
       left: Math.min(rect.left, window.innerWidth - Math.max(rect.width, 96) - 8),
       minWidth: Math.max(rect.width, 86),
+      maxHeight,
       flipUp,
     });
   }, [options.length]);
+
+  const scrollOptionIntoView = useCallback((idx: number) => {
+    const menu = menuRef.current;
+    const item = optionRefs.current[idx];
+    if (!menu || !item) return;
+
+    const itemTop = item.offsetTop;
+    const itemBottom = itemTop + item.offsetHeight;
+    const viewTop = menu.scrollTop;
+    const viewBottom = viewTop + menu.clientHeight;
+
+    if (itemTop < viewTop) {
+      menu.scrollTop = Math.max(0, itemTop - 4);
+    } else if (itemBottom > viewBottom) {
+      menu.scrollTop = itemBottom - menu.clientHeight + 4;
+    }
+  }, []);
 
   const openMenu = useCallback(() => {
     const idx = Math.max(
@@ -111,7 +142,16 @@ export const ExcelSelectCell: React.FC<ExcelSelectCellProps> = ({
     [onChange, onNavigate]
   );
 
-  // Close menu on outside click or scroll/resize
+  // Auto-scroll highlighted option inside the dropdown container whenever open or index changes
+  useEffect(() => {
+    if (!isOpen) return;
+    const rafId = requestAnimationFrame(() => {
+      scrollOptionIntoView(highlightedIdx);
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [isOpen, highlightedIdx, scrollOptionIntoView]);
+
+  // Close menu on outside click or outer scroll/resize
   useEffect(() => {
     if (!isOpen) return;
 
@@ -126,7 +166,16 @@ export const ExcelSelectCell: React.FC<ExcelSelectCellProps> = ({
       setIsOpen(false);
     };
 
-    const handleScrollOrResize = () => {
+    const handleScrollOrResize = (e: Event) => {
+      // Ignore scrolling inside the dropdown listbox itself
+      if (
+        e.type === 'scroll' &&
+        menuRef.current &&
+        e.target instanceof Node &&
+        menuRef.current.contains(e.target)
+      ) {
+        return;
+      }
       computeMenuPosition();
     };
 
@@ -147,16 +196,76 @@ export const ExcelSelectCell: React.FC<ExcelSelectCellProps> = ({
     };
   }, []);
 
+  const findTypeAheadOptionIndex = useCallback(
+    (key: string): number => {
+      const nextBuf = (typeBufferRef.current + key).toLowerCase();
+      typeBufferRef.current = nextBuf;
+      if (typeTimeoutRef.current) clearTimeout(typeTimeoutRef.current);
+      typeTimeoutRef.current = setTimeout(() => {
+        typeBufferRef.current = '';
+      }, 700);
+
+      const normalizedBuf = nextBuf.replace('/', '');
+      let matchedIdx = options.findIndex((o) =>
+        o.id.toLowerCase().replace('/', '').startsWith(normalizedBuf)
+      );
+      if (matchedIdx === -1) {
+        matchedIdx = options.findIndex((o) =>
+          o.name.toLowerCase().replace('/', '').startsWith(normalizedBuf)
+        );
+      }
+      if (matchedIdx === -1) {
+        matchedIdx = options.findIndex((o) => o.id.toLowerCase().includes(normalizedBuf));
+      }
+
+      if (matchedIdx !== -1) return matchedIdx;
+
+      if (nextBuf.length > 1) {
+        const singleChar = key.toLowerCase();
+        const fallbackIdx = options.findIndex((o) =>
+          o.id.toLowerCase().replace('/', '').startsWith(singleChar)
+        );
+        if (fallbackIdx !== -1) {
+          typeBufferRef.current = singleChar;
+          return fallbackIdx;
+        }
+      }
+
+      return -1;
+    },
+    [options]
+  );
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (isOpen) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setHighlightedIdx((prev) => (prev + 1) % options.length);
+        setHighlightedIdx((prev) => Math.min(prev + 1, options.length - 1));
         return;
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setHighlightedIdx((prev) => (prev - 1 + options.length) % options.length);
+        setHighlightedIdx((prev) => Math.max(prev - 1, 0));
+        return;
+      }
+      if (e.key === 'Home') {
+        e.preventDefault();
+        setHighlightedIdx(0);
+        return;
+      }
+      if (e.key === 'End') {
+        e.preventDefault();
+        setHighlightedIdx(Math.max(0, options.length - 1));
+        return;
+      }
+      if (e.key === 'PageDown') {
+        e.preventDefault();
+        setHighlightedIdx((prev) => Math.min(prev + 5, options.length - 1));
+        return;
+      }
+      if (e.key === 'PageUp') {
+        e.preventDefault();
+        setHighlightedIdx((prev) => Math.max(prev - 5, 0));
         return;
       }
       if (e.key === 'Enter' || e.key === ' ') {
@@ -184,6 +293,15 @@ export const ExcelSelectCell: React.FC<ExcelSelectCellProps> = ({
         e.preventDefault();
         setIsOpen(false);
         onNavigate(e.key === 'ArrowLeft' ? 'left' : 'right');
+        return;
+      }
+      // Type-ahead also highlights & scrolls to matching option while dropdown is open
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && /[a-zA-Z0-9/]/.test(e.key)) {
+        e.preventDefault();
+        const matchedIdx = findTypeAheadOptionIndex(e.key);
+        if (matchedIdx !== -1) {
+          setHighlightedIdx(matchedIdx);
+        }
         return;
       }
       return;
@@ -228,32 +346,9 @@ export const ExcelSelectCell: React.FC<ExcelSelectCellProps> = ({
     // Fast Excel Type-Ahead matching (e.g., "k20" -> K200, "m15" -> M150, "cb" -> CB/F)
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && /[a-zA-Z0-9/]/.test(e.key)) {
       e.preventDefault();
-      const nextBuf = (typeBufferRef.current + e.key).toLowerCase();
-      typeBufferRef.current = nextBuf;
-      if (typeTimeoutRef.current) clearTimeout(typeTimeoutRef.current);
-      typeTimeoutRef.current = setTimeout(() => {
-        typeBufferRef.current = '';
-      }, 700);
-
-      // Prefer exact prefix match on normalized code (without slash)
-      const normalizedBuf = nextBuf.replace('/', '');
-      const matched =
-        options.find((o) => o.id.toLowerCase().replace('/', '').startsWith(normalizedBuf)) ||
-        options.find((o) => o.name.toLowerCase().replace('/', '').startsWith(normalizedBuf)) ||
-        options.find((o) => o.id.toLowerCase().includes(normalizedBuf));
-
-      if (matched) {
-        onChange(matched.id);
-      } else if (nextBuf.length > 1) {
-        // Retry with just the latest character in case user started typing a new code quickly
-        const singleChar = e.key.toLowerCase();
-        const fallback = options.find((o) =>
-          o.id.toLowerCase().replace('/', '').startsWith(singleChar)
-        );
-        if (fallback) {
-          typeBufferRef.current = singleChar;
-          onChange(fallback.id);
-        }
+      const matchedIdx = findTypeAheadOptionIndex(e.key);
+      if (matchedIdx !== -1 && options[matchedIdx]) {
+        onChange(options[matchedIdx].id);
       }
     }
   };
@@ -296,10 +391,11 @@ export const ExcelSelectCell: React.FC<ExcelSelectCellProps> = ({
               top: menuPos.top,
               left: menuPos.left,
               minWidth: menuPos.minWidth,
+              maxHeight: menuPos.maxHeight,
               transform: menuPos.flipUp ? 'translateY(-100%)' : undefined,
               zIndex: 9999,
             }}
-            className="py-1 rounded-md bg-[#FFFFFF] dark:bg-[#1E1C1A] border border-black/12 dark:border-white/15 shadow-lg max-h-60 overflow-y-auto custom-scrollbar"
+            className="py-1 rounded-md bg-[#FFFFFF] dark:bg-[#1E1C1A] border border-black/12 dark:border-white/15 shadow-lg overflow-y-auto custom-scrollbar"
           >
             {options.map((opt, idx) => {
               const isSelected = opt.id === value;
@@ -307,10 +403,20 @@ export const ExcelSelectCell: React.FC<ExcelSelectCellProps> = ({
               return (
                 <button
                   key={opt.id}
+                  ref={(el) => {
+                    optionRefs.current[idx] = el;
+                  }}
                   type="button"
                   role="option"
                   aria-selected={isSelected}
-                  onMouseEnter={() => setHighlightedIdx(idx)}
+                  onMouseMove={(e) => {
+                    const last = lastPointerPosRef.current;
+                    if (last && last.x === e.clientX && last.y === e.clientY) return;
+                    lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+                    if (highlightedIdx !== idx) {
+                      setHighlightedIdx(idx);
+                    }
+                  }}
                   onMouseDown={(e) => {
                     // Prevent button blur before click registers
                     e.preventDefault();
@@ -344,15 +450,56 @@ interface ExcelNumberCellProps {
   ariaLabel: string;
   placeholder?: string;
   className?: string;
+  allowNegative?: boolean;
+  allowDecimal?: boolean;
+  showZero?: boolean;
+  formatReadyValue?: (val: number) => string;
+  valueColorClass?: string;
 }
 
 type NumberCellMode = 'ready' | 'quick-entry' | 'edit';
+
+function sanitizeNumericDraft(
+  raw: string,
+  allowNegative: boolean,
+  allowDecimal: boolean
+): string {
+  const normalized = raw.replace(/,/g, '.');
+  let out = '';
+  let hasDecimal = false;
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i];
+    if (ch >= '0' && ch <= '9') {
+      out += ch;
+    } else if (allowNegative && ch === '-' && out.length === 0) {
+      out += '-';
+    } else if (allowDecimal && ch === '.' && !hasDecimal) {
+      hasDecimal = true;
+      out += '.';
+    }
+  }
+  return out;
+}
+
+function parseNumericDraft(
+  raw: string,
+  allowNegative: boolean,
+  allowDecimal: boolean
+): number | null {
+  const cleaned = sanitizeNumericDraft(raw, allowNegative, allowDecimal);
+  if (!cleaned || cleaned === '-' || cleaned === '.' || cleaned === '-.') {
+    return null;
+  }
+  const num = allowDecimal ? parseFloat(cleaned) : parseInt(cleaned, 10);
+  if (!Number.isFinite(num)) return null;
+  return allowNegative ? num : Math.max(0, num);
+}
 
 /**
  * Authentic 3-State Excel / Google Sheets Numeric Cell:
  * 1. READY (cell selected on Arrow/Tab/1st click):
  *    - ArrowLeft / ArrowRight / ArrowUp / ArrowDown immediately jump to adjacent cells
- *    - Typing any digit (0-9) overwrites value & enters QUICK-ENTRY mode
+ *    - Typing any digit (or '-', '.' when enabled) overwrites value & enters QUICK-ENTRY mode
  *    - Double-click, clicking again while already selected, or pressing F2 enters EDIT mode
  * 2. QUICK-ENTRY (typing directly onto a selected cell — like Excel's "Enter" state):
  *    - ArrowLeft / ArrowRight / ArrowUp / ArrowDown commit value & immediately move to adjacent cell
@@ -370,11 +517,21 @@ export const ExcelNumberCell: React.FC<ExcelNumberCellProps> = ({
   ariaLabel,
   placeholder,
   className = '',
+  allowNegative = false,
+  allowDecimal = false,
+  showZero = false,
+  formatReadyValue,
+  valueColorClass,
 }) => {
+  const toEditableString = useCallback(
+    (num: number) => (num === 0 && !showZero ? '' : String(num)),
+    [showZero]
+  );
+
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [mode, setMode] = useState<NumberCellMode>('ready');
   const [isFocused, setIsFocused] = useState(false);
-  const [draft, setDraft] = useState<string>(value ? String(value) : '');
+  const [draft, setDraft] = useState<string>(() => toEditableString(value));
   const preEditValueRef = useRef<number>(value);
   const wasFocusedBeforeMouseDownRef = useRef<boolean>(false);
 
@@ -383,9 +540,9 @@ export const ExcelNumberCell: React.FC<ExcelNumberCellProps> = ({
   // Keep draft synced when external value changes while in ready mode
   useEffect(() => {
     if (mode === 'ready') {
-      setDraft(value ? String(value) : '');
+      setDraft(toEditableString(value));
     }
-  }, [value, mode]);
+  }, [value, mode, toEditableString]);
 
   const setRefs = useCallback(
     (el: HTMLInputElement | null) => {
@@ -397,19 +554,19 @@ export const ExcelNumberCell: React.FC<ExcelNumberCellProps> = ({
 
   const commitDraft = useCallback(
     (raw: string) => {
-      const cleaned = raw.replace(/[^\d]/g, '');
-      const num = cleaned ? Math.max(0, parseInt(cleaned, 10)) : 0;
+      const parsed = parseNumericDraft(raw, allowNegative, allowDecimal);
+      const num = parsed !== null ? parsed : 0;
       onChange(num);
-      setDraft(num ? String(num) : '');
+      setDraft(toEditableString(num));
     },
-    [onChange]
+    [allowNegative, allowDecimal, onChange, toEditableString]
   );
 
   const startWritableMode = useCallback(
     (nextMode: 'quick-entry' | 'edit', initialDraft?: string, caretAtEnd = true) => {
       preEditValueRef.current = value;
       const resolvedDraft =
-        initialDraft !== undefined ? initialDraft : value ? String(value) : '';
+        initialDraft !== undefined ? initialDraft : toEditableString(value);
       setDraft(resolvedDraft);
       setMode(nextMode);
       requestAnimationFrame(() => {
@@ -426,7 +583,7 @@ export const ExcelNumberCell: React.FC<ExcelNumberCellProps> = ({
         }
       });
     },
-    [value]
+    [value, toEditableString]
   );
 
   const handleMouseDown = () => {
@@ -438,7 +595,7 @@ export const ExcelNumberCell: React.FC<ExcelNumberCellProps> = ({
     if (wasFocusedBeforeMouseDownRef.current && mode !== 'edit') {
       preEditValueRef.current = value;
       if (mode === 'ready') {
-        setDraft(value ? String(value) : '');
+        setDraft(toEditableString(value));
       }
       setMode('edit');
     }
@@ -464,10 +621,14 @@ export const ExcelNumberCell: React.FC<ExcelNumberCellProps> = ({
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (mode === 'ready') return;
-    const digitsOnly = e.target.value.replace(/[^\d]/g, '');
-    setDraft(digitsOnly);
-    const num = digitsOnly ? Math.max(0, parseInt(digitsOnly, 10)) : 0;
-    onChange(num);
+    const cleaned = sanitizeNumericDraft(e.target.value, allowNegative, allowDecimal);
+    setDraft(cleaned);
+    const parsed = parseNumericDraft(cleaned, allowNegative, allowDecimal);
+    if (parsed !== null) {
+      onChange(parsed);
+    } else if (cleaned === '') {
+      onChange(0);
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -508,13 +669,30 @@ export const ExcelNumberCell: React.FC<ExcelNumberCellProps> = ({
         startWritableMode('edit', '', true);
         return;
       }
-      // Typing a digit overwrites cell and enters QUICK-ENTRY mode (like Excel)
-      if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        const num = parseInt(e.key, 10);
-        onChange(num);
-        startWritableMode('quick-entry', e.key, true);
-        return;
+      // Typing a digit, minus sign (if allowed), or decimal point (if allowed) enters QUICK-ENTRY mode
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (/^[0-9]$/.test(e.key)) {
+          e.preventDefault();
+          const num = parseInt(e.key, 10);
+          onChange(num);
+          startWritableMode('quick-entry', e.key, true);
+          return;
+        }
+        if (allowNegative && e.key === '-') {
+          e.preventDefault();
+          startWritableMode('quick-entry', '-', true);
+          return;
+        }
+        if (allowNegative && e.key === '+') {
+          e.preventDefault();
+          startWritableMode('quick-entry', '', true);
+          return;
+        }
+        if (allowDecimal && (e.key === '.' || e.key === ',')) {
+          e.preventDefault();
+          startWritableMode('quick-entry', '0.', true);
+          return;
+        }
       }
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -568,7 +746,7 @@ export const ExcelNumberCell: React.FC<ExcelNumberCellProps> = ({
         e.preventDefault();
         const restored = preEditValueRef.current;
         onChange(restored);
-        setDraft(restored ? String(restored) : '');
+        setDraft(toEditableString(restored));
         setMode('ready');
         return;
       }
@@ -608,18 +786,22 @@ export const ExcelNumberCell: React.FC<ExcelNumberCellProps> = ({
       e.preventDefault();
       const restored = preEditValueRef.current;
       onChange(restored);
-      setDraft(restored ? String(restored) : '');
+      setDraft(toEditableString(restored));
       setMode('ready');
       return;
     }
   };
 
+  const readyDisplayValue = formatReadyValue
+    ? formatReadyValue(value)
+    : toEditableString(value);
+
   return (
     <input
       ref={setRefs}
       type="text"
-      inputMode="numeric"
-      value={isWritable ? draft : value ? String(value) : ''}
+      inputMode={allowDecimal ? 'decimal' : 'numeric'}
+      value={isWritable ? draft : readyDisplayValue}
       readOnly={!isWritable}
       onChange={handleChange}
       onMouseDown={handleMouseDown}
@@ -644,7 +826,9 @@ export const ExcelNumberCell: React.FC<ExcelNumberCellProps> = ({
           ? 'bg-white dark:bg-[#1E1C1A] border-[#C65D3B] ring-2 ring-[#C65D3B]/75 text-[#1C1B1A] dark:text-[#F2EFE9] cursor-text caret-[#C65D3B]'
           : isFocused
           ? 'bg-[#C65D3B]/10 dark:bg-[#C65D3B]/20 border-[#C65D3B] ring-2 ring-[#C65D3B] text-[#1C1B1A] dark:text-[#F2EFE9] cursor-cell caret-transparent select-none'
-          : 'bg-black/4 dark:bg-white/6 border-black/8 dark:border-white/10 text-[#1C1B1A] dark:text-[#F2EFE9] hover:border-black/20 dark:hover:border-white/20 cursor-cell caret-transparent'
+          : `bg-black/4 dark:bg-white/6 border-black/8 dark:border-white/10 ${
+              valueColorClass || 'text-[#1C1B1A] dark:text-[#F2EFE9]'
+            } hover:border-black/20 dark:hover:border-white/20 cursor-cell caret-transparent`
       } ${className}`}
     />
   );

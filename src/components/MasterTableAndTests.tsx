@@ -105,7 +105,7 @@ export const MasterTableAndTests: React.FC<MasterTableAndTestsProps> = ({
                     </div>
                     <div className="px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-xs bg-[#F9F9F9] dark:bg-[#1d1c1a] border border-black/5 dark:border-white/5">
                       <span className="block text-[7.5px] sm:text-[8.5px] text-neutral-400 truncate">
-                        Virtual Base
+                        PriceList
                       </span>
                       <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] truncate block">
                         {formatRupiah(liveCalc.virtualBase)}
@@ -137,7 +137,7 @@ export const MasterTableAndTests: React.FC<MasterTableAndTestsProps> = ({
                     </div>
                     <div className="px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-xs bg-[#F9F9F9] dark:bg-[#1d1c1a] border border-black/5 dark:border-white/5">
                       <span className="block text-[7.5px] sm:text-[8.5px] text-neutral-400 truncate">
-                        Modifier
+                        Lightweight
                       </span>
                       <span className="font-semibold text-[#C65D3B] truncate block">
                         {modSign}
@@ -344,7 +344,7 @@ export const MasterTableAndTests: React.FC<MasterTableAndTestsProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2 sm:gap-3.5 pt-1 sm:pt-2">
           <div className="p-2.5 sm:p-3.5 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-1 sm:space-y-1.5">
             <h3 className="text-[10px] sm:text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
-              Tahap 2: Virtual Base
+              Tahap 2: PriceList
             </h3>
             <ul className="text-[9.5px] sm:text-xs space-y-0.5 sm:space-y-1 text-neutral-600 dark:text-neutral-300 font-mono tabular-nums leading-tight">
               <li>• M150 / M135: +Rp 300 / layer</li>
@@ -366,12 +366,12 @@ export const MasterTableAndTests: React.FC<MasterTableAndTestsProps> = ({
 
           <div className="p-2.5 sm:p-3.5 rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 space-y-1 sm:space-y-1.5">
             <h3 className="text-[10px] sm:text-xs font-display font-bold uppercase tracking-wider text-[#C65D3B]">
-              Additive Modifier & Final
+              Lightweight & Final
             </h3>
             <ul className="text-[9.5px] sm:text-xs space-y-0.5 sm:space-y-1 text-neutral-600 dark:text-neutral-300 font-mono tabular-nums leading-tight">
               <li>• Bahan 275: +2% | Flute E/F: +2%</li>
-              <li>• Total Mod = Margin + Mult - Diskon</li>
-              <li>• Harga/M² = ROUND(VirtualBase × (1+Mod), 0)</li>
+              <li>• Total = Margin + Mult - Diskon</li>
+              <li>• Harga/M² = ROUND(PriceList × (1+LW), 0)</li>
               <li>• Harga/Pcs = ROUND(Harga/M² × Luas, 2)</li>
             </ul>
           </div>

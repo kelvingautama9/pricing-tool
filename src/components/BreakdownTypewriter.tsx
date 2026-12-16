@@ -74,11 +74,11 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
       `   • Acuan    : ${result.mappedReferenceSubstance} ${result.autoSwapped ? '(Auto-Swap)' : ''}`,
       `   • Base Rp  : ${formatRupiah(result.basePrice)} / M²`,
       ``,
-      `2. Virtual Base:`,
+      `2. PriceList:`,
       upgradeText,
-      `   • Virtual  : ${formatRupiah(result.virtualBase)} / M²`,
+      `   • PriceList: ${formatRupiah(result.virtualBase)} / M²`,
       ``,
-      `3. Modifier Additive (${modSign}${result.totalAdditiveModifierPercent}%):`,
+      `3. Lightweight (${modSign}${result.totalAdditiveModifierPercent}%):`,
       `   • Margin   : ${marginSign}${result.marginPercent}% ${customer ? `(${customer.name})` : ''}`,
       `   • Mult 275 : +${result.totalMultiplierPercent}%`,
       downgradeText,
@@ -106,7 +106,6 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
       lines.push(
         ``,
         `6. Berat & Tonase:`,
-        `   • Gramatur : ${result.weightResult.totalGsm} GSM`,
         `   • Berat/Pcs: ${result.weightResult.beratPerPcsGram.toFixed(1)} g (${result.weightResult.beratPerPcsKg.toFixed(4)} kg)`,
         `   • Rp / Kg  : Rp ${result.weightResult.rpPerKg.toLocaleString('id-ID')} / kg`,
         `   • Rumus Rp/Kg : ${formatRupiah(result.hargaPerSheetRp || 0)} ÷ ${result.weightResult.beratPerPcsKg.toFixed(4)} kg`
@@ -223,7 +222,7 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
               Step 2
             </span>
             <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs">
-              Pembentukan Virtual Base
+              Pembentukan PriceList
             </span>
           </div>
           <div className="font-mono font-bold text-xs text-amber-700 dark:text-amber-400 tabular-nums shrink-0 whitespace-nowrap text-right">
@@ -258,7 +257,7 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
         {/* Symmetrical Math Formula Card */}
         <div className="p-2 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 flex flex-wrap items-center justify-between gap-1 text-[10.5px] font-mono min-w-0">
           <span className="text-neutral-500 text-[10px] whitespace-nowrap shrink-0">
-            Rumus Virtual Base:
+            Rumus PriceList:
           </span>
           <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] whitespace-nowrap tabular-nums">
             {formatRupiah(result.basePrice)} + {formatRupiah(result.totalNominalUpgrade)} ={' '}
@@ -277,7 +276,7 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
               Step 3
             </span>
             <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-xs">
-              Modifier (%)
+              Lightweight (%)
             </span>
           </div>
           <div
@@ -592,16 +591,7 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10.5px] font-mono pt-1 border-t border-black/4 dark:border-white/6">
-            <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
-              <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
-                Total Gramatur
-              </span>
-              <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] block whitespace-nowrap tabular-nums">
-                {result.weightResult.totalGsm} GSM
-              </span>
-            </div>
-
+          <div className="grid grid-cols-3 gap-1.5 text-[10.5px] font-mono pt-1 border-t border-black/4 dark:border-white/6">
             <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6">
               <span className="text-neutral-400 block text-[9px] uppercase tracking-wide">
                 Berat / Pcs

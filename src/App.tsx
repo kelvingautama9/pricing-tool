@@ -1508,16 +1508,6 @@ export default function App() {
                                   </div>
                                   <div className="mt-0.5">
                                     <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] text-xs">
-                                      {calculationResult.weightResult.beratPerPcsGram.toLocaleString(
-                                        'id-ID',
-                                        {
-                                          minimumFractionDigits: 1,
-                                          maximumFractionDigits: 1,
-                                        }
-                                      )}{' '}
-                                      g
-                                    </span>
-                                    <span className="block text-[9.5px] text-neutral-400 font-sans">
                                       {calculationResult.weightResult.beratPerPcsKg.toFixed(4)} kg
                                     </span>
                                   </div>
@@ -1530,25 +1520,11 @@ export default function App() {
                                   <div className="mt-0.5">
                                     <span className="font-bold text-[#1C1B1A] dark:text-[#F2EFE9] text-xs">
                                       {currentInput.quantityPcs &&
-                                      calculationResult.weightResult.tonaseKg > 0
-                                        ? `${calculationResult.weightResult.tonaseKg.toLocaleString(
-                                            'id-ID',
-                                            { maximumFractionDigits: 1 }
-                                          )} kg`
-                                        : calculationResult.weightResult.moqTonaseKg
-                                        ? `${calculationResult.weightResult.moqTonaseKg.toLocaleString(
-                                            'id-ID',
-                                            { maximumFractionDigits: 1 }
-                                          )} kg`
-                                        : '—'}
-                                    </span>
-                                    <span className="block text-[9.5px] text-neutral-400 font-sans truncate">
-                                      {currentInput.quantityPcs &&
                                       calculationResult.weightResult.tonaseTon > 0
-                                        ? `${calculationResult.weightResult.tonaseTon.toFixed(3)} Ton`
+                                        ? `${calculationResult.weightResult.tonaseTon.toFixed(2)} ton`
                                         : calculationResult.weightResult.moqTonaseTon
-                                        ? `${calculationResult.weightResult.moqTonaseTon.toFixed(3)} Ton (MOQ)`
-                                        : 'Isi Qty pcs'}
+                                        ? `${calculationResult.weightResult.moqTonaseTon.toFixed(2)} ton`
+                                        : '—'}
                                     </span>
                                   </div>
                                 </div>
@@ -1561,9 +1537,6 @@ export default function App() {
                                     <span className="font-bold text-[#C65D3B] text-xs">
                                       Rp{' '}
                                       {calculationResult.weightResult.rpPerKg.toLocaleString('id-ID')}
-                                    </span>
-                                    <span className="block text-[9.5px] text-neutral-400 font-sans">
-                                      {calculationResult.weightResult.totalGsm} gsm
                                     </span>
                                   </div>
                                 </div>
@@ -1653,7 +1626,7 @@ export default function App() {
                         <div className="grid grid-cols-3 gap-2 p-2.5 rounded-md bg-[#F9F9F9] dark:bg-[#1d1c1a] border border-black/5 dark:border-white/5 text-[10.5px] font-mono tabular-nums">
                           <div>
                             <span className="block text-[9.5px] text-neutral-400">
-                              Virtual Base
+                              PriceList
                             </span>
                             <span className="font-semibold">
                               {formatRupiah(calculationResult.virtualBase)}
@@ -1669,7 +1642,7 @@ export default function App() {
                           </div>
                           <div>
                             <span className="block text-[9.5px] text-neutral-400">
-                              Total Modifier
+                              Lightweight
                             </span>
                             <span
                               className={`font-semibold ${
@@ -1688,12 +1661,12 @@ export default function App() {
                         {calculationResult.areaPerSheetM2 &&
                           calculationResult.hargaPerSheetRp !== undefined && (
                             <div className="p-3 rounded-md bg-[#F3F1ED] dark:bg-[#22201E] space-y-1 font-mono text-xs tabular-nums">
-                              <div className="flex items-center justify-between text-[11px]">
-                                <span className="text-neutral-500">
-                                  Luas ({currentInput.sheetLengthMm}×{currentInput.sheetWidthMm} mm):
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="text-neutral-500 shrink-0">
+                                  {currentInput.sheetLengthMm}×{currentInput.sheetWidthMm} mm
                                 </span>
-                                <span className="font-semibold text-neutral-800 dark:text-neutral-200">
-                                  {calculationResult.areaPerSheetM2.toFixed(5)} M²
+                                <span className="font-semibold text-neutral-800 dark:text-neutral-200 text-right truncate">
+                                  {calculationResult.inputSubstanceString}
                                 </span>
                               </div>
                               {/* Highlighted Harga/Pcs */}
@@ -1710,20 +1683,10 @@ export default function App() {
                                   <>
                                     <div className="flex items-center justify-between text-[11px]">
                                       <span className="text-neutral-500 font-sans">
-                                        Berat / Pcs (Lembar):
+                                        Berat / Pcs:
                                       </span>
                                       <span className="font-semibold font-mono text-[#1C1B1A] dark:text-[#F2EFE9]">
-                                        {calculationResult.weightResult.beratPerPcsGram.toLocaleString(
-                                          'id-ID',
-                                          {
-                                            minimumFractionDigits: 1,
-                                            maximumFractionDigits: 1,
-                                          }
-                                        )}{' '}
-                                        g
-                                        <span className="text-neutral-400 font-normal ml-1 text-[10px]">
-                                          ({calculationResult.weightResult.beratPerPcsKg.toFixed(4)} kg)
-                                        </span>
+                                        {calculationResult.weightResult.beratPerPcsKg.toFixed(4)} kg
                                       </span>
                                     </div>
                                     <div className="flex items-center justify-between text-[11px]">
@@ -1744,14 +1707,7 @@ export default function App() {
                                             pcs):
                                           </span>
                                           <span className="font-semibold font-mono text-[#1C1B1A] dark:text-[#F2EFE9]">
-                                            {calculationResult.weightResult.tonaseKg.toLocaleString(
-                                              'id-ID',
-                                              { maximumFractionDigits: 1 }
-                                            )}{' '}
-                                            kg
-                                            <span className="text-neutral-400 font-normal ml-1 text-[10px]">
-                                              ({calculationResult.weightResult.tonaseTon.toFixed(3)} Ton)
-                                            </span>
+                                            {calculationResult.weightResult.tonaseTon.toFixed(2)} ton
                                           </span>
                                         </div>
                                       )}
@@ -1761,7 +1717,7 @@ export default function App() {
                                 calculationResult.moqResult.roundedMoq > 0 && (
                                   <div className="flex items-center justify-between text-[11px] pt-1 border-t border-black/6 dark:border-white/8">
                                     <span className="text-neutral-500 font-sans">
-                                      MOQ (500m · {calculationResult.moqResult.out} Out):
+                                      MOQ ({calculationResult.moqResult.out} Out):
                                     </span>
                                     <span className="font-bold font-mono text-[#1C1B1A] dark:text-[#F2EFE9]">
                                       {calculationResult.moqResult.roundedMoq.toLocaleString('id-ID')} pcs
