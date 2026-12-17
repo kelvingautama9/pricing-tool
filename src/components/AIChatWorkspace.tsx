@@ -113,7 +113,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   onApplyPoToBatch,
 }) => {
   // 1. Model & Provider State
-  const [selectedModelId, setSelectedModelId] = useState<string>('gemini-2.5-flash');
+  const [selectedModelId, setSelectedModelId] = useState<string>('gemini-3.5-flash-lite');
   const [modelPopoverOpen, setModelPopoverOpen] = useState<boolean>(false);
   const [providerTab, setProviderTab] = useState<AIProviderType>('gemini');
 
@@ -259,7 +259,12 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     const baseNonLocal = AI_MODELS.filter((m) => m.provider !== 'local');
     const existingIds = new Set(baseNonLocal.map((m) => m.id));
     const extraGemini: AIModelOption[] = (serverConfig.liveGeminiModels || [])
-      .filter((m) => !existingIds.has(m.id))
+      .filter(
+        (m) =>
+          !existingIds.has(m.id) &&
+          m.id !== 'gemini-2.5-flash-lite' &&
+          !m.id.includes('flash-image')
+      )
       .map((m) => ({
         id: m.id,
         name: m.name || m.id,
@@ -1193,7 +1198,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     if (overflowCount > prevSummarizedCount && !controller.signal.aborted) {
       setLiveStreamStatus({
         phase: 'summarizing',
-        model: 'gemini-2.5-flash-lite',
+        model: 'gemini-3.5-flash-lite',
         message: `Meringkas ${overflowCount - prevSummarizedCount} pesan lama ke memori ringkas...`,
       });
       const sliceToSummarize = updatedHistory.slice(prevSummarizedCount, overflowCount);
@@ -1217,7 +1222,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     if (hasAttachments && !controller.signal.aborted) {
       setLiveStreamStatus({
         phase: 'analyzing_po',
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
         message: 'Mengekstrak & memvalidasi harga PO ke kalkulator...',
       });
       try {
@@ -1405,7 +1410,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
           setLiveStreamStatus(statusEvent);
         },
         onModelSwitched: (_fromModel, toModel) => {
-          setSelectedModelId(toModel);
+          // Only tag the assistant message badge; keep the user's preferred selectedModelId intact
           onUpdateThread((t) => ({
             ...t,
             messages: t.messages.map((m) =>
@@ -1552,7 +1557,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
 
   const handleSwitchToFlashLite = () => {
     triggerHaptic('medium');
-    const liteModel = 'gemini-2.5-flash-lite';
+    const liteModel = 'gemini-3.5-flash-lite';
     setSelectedModelId(liteModel);
     setRateLimitBanner({ active: false, failedModel: '' });
 
@@ -3270,7 +3275,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                  Terhubung aman via server (<code className="font-mono text-[#C65D3B]">GEMINI_API_KEY</code>) dengan proteksi <strong>TTFT Timeout 13 detik per model</strong> dan rantai <strong>Auto-Fallback Cerdas</strong> (<code className="font-mono">gemini-2.5-flash</code> → <code className="font-mono">gemini-2.5-flash-lite</code> → <code className="font-mono">gemini-4-hydrogen</code>).
+                  Terhubung aman via server (<code className="font-mono text-[#C65D3B]">GEMINI_API_KEY</code>) dengan proteksi <strong>TTFT Timeout 13 detik per model</strong> dan rantai <strong>Auto-Fallback Cerdas</strong> (<code className="font-mono">gemini-3.5-flash-lite</code> → <code className="font-mono">gemini-2.5-flash</code> → <code className="font-mono">gemini-4-hydrogen</code>).
                 </p>
                 <div className="text-[10.5px] font-mono text-neutral-400 pt-1 border-t border-black/6 dark:border-white/8 flex items-center justify-between">
                   <span>Model Aktif: <strong className="text-[#C65D3B]">{activeModelObj.name}</strong></span>

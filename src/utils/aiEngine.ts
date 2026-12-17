@@ -65,19 +65,19 @@ export interface DetectedLocalModel {
 }
 
 export const AI_MODELS: AIModelOption[] = [
-  // Google Gemini Cloud (Fast, verified, high-quota roster)
+  // Google Gemini Cloud (Fast, verified Interactions API roster)
+  {
+    id: 'gemini-3.5-flash-lite',
+    name: 'gemini-3.5-flash-lite',
+    provider: 'gemini',
+    badge: 'Ultra Cepat',
+    description: '',
+  },
   {
     id: 'gemini-2.5-flash',
     name: 'gemini-2.5-flash',
     provider: 'gemini',
     badge: 'Cepat & Stabil',
-    description: '',
-  },
-  {
-    id: 'gemini-2.5-flash-lite',
-    name: 'gemini-2.5-flash-lite',
-    provider: 'gemini',
-    badge: 'Ultra Cepat',
     description: '',
   },
   {

@@ -87,25 +87,31 @@ ${transcript}
 
 Tulis HANYA poin ringkasannya tanpa pembuka/penutup:`;
 
-    const candidates = ['gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+    const candidates = ['gemini-3.5-flash-lite', 'gemini-2.5-flash'];
     let summaryText = '';
 
     for (const modelName of candidates) {
       try {
-        const resp = await withTimeout(
-          ai.models.generateContent({
+        const genConfig: Record<string, unknown> = {
+          max_output_tokens: 350,
+        };
+        if (modelName.includes('3.5-flash-lite')) {
+          genConfig.thinking_level = 'minimal';
+        } else {
+          genConfig.temperature = 0.1;
+        }
+
+        const interaction = await withTimeout(
+          ai.interactions.create({
             model: modelName,
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            config: {
-              temperature: 0.1,
-              maxOutputTokens: 350,
-              thinkingConfig: { thinkingBudget: 0 },
-            },
+            input: prompt,
+            store: false,
+            generation_config: genConfig as any,
           }),
           9000
         );
-        if (resp.text && resp.text.trim()) {
-          summaryText = resp.text.trim();
+        if (interaction.output_text && interaction.output_text.trim()) {
+          summaryText = interaction.output_text.trim();
           break;
         }
       } catch {

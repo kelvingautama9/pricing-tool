@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 
 export const config = {
   runtime: 'nodejs',
@@ -7,7 +7,7 @@ export const config = {
 
 export const maxDuration = 60;
 
-const EXTRACTION_TIMEOUT_MS = 13_000;
+const EXTRACTION_TIMEOUT_MS = 18_000;
 
 function resolveServerApiKey(): string {
   const raw =
@@ -40,49 +40,49 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 const PO_EXTRACTION_SCHEMA = {
-  type: Type.OBJECT,
+  type: 'object',
   properties: {
     isPoDocument: {
-      type: Type.BOOLEAN,
+      type: 'boolean',
       description: 'True jika dokumen/gambar berisi PO, RFQ, penawaran, atau daftar spesifikasi karton/sheet/box.',
     },
     poNumber: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Nomor PO / Purchase Order jika tertulis (kosongkan jika tidak ada).',
     },
     poDate: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Tanggal PO jika tertulis.',
     },
     customerName: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Nama perusahaan pembeli / customer (PT / CV / nama klien) yang menerbitkan PO.',
     },
     notes: {
-      type: Type.STRING,
+      type: 'string',
       description: 'Catatan singkat pengiriman/PPN/syarat jika tertulis di PO.',
     },
     items: {
-      type: Type.ARRAY,
+      type: 'array',
       description: 'Daftar semua item sheet / karton / box yang tertera di PO.',
       items: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: {
-          itemName: { type: Type.STRING, description: 'Nama produk / kode item pada baris PO.' },
-          rawSpecText: { type: Type.STRING, description: 'Teks spesifikasi bahan persis seperti tertulis di PO (misal K150/M125/K125 C/F).' },
+          itemName: { type: 'string', description: 'Nama produk / kode item pada baris PO.' },
+          rawSpecText: { type: 'string', description: 'Teks spesifikasi bahan persis seperti tertulis di PO (misal K150/M125/K125 C/F).' },
           flute: {
-            type: Type.STRING,
+            type: 'string',
             description: 'Tipe flute terdeteksi: B/F, C/F, E/F, atau CB/F (BC/DW = CB/F). Kosongkan jika tidak tertulis.',
           },
-          topLayer: { type: Type.STRING, description: 'Kode layer paling atas (mis. K125, K150, K200, K275, M100, M110, M125, M135, M150).' },
-          flute1Layer: { type: Type.STRING, description: 'Hanya untuk Double Wall (CB/F): kode layer flute 1 (mis. M100, M110, M125, M135, M150, K150, K200, K275).' },
-          midLayer: { type: Type.STRING, description: 'Kode layer tengah / medium.' },
-          flute2Layer: { type: Type.STRING, description: 'Hanya untuk Double Wall (CB/F): kode layer flute 2.' },
-          botLayer: { type: Type.STRING, description: 'Kode layer paling bawah.' },
-          sheetLengthMm: { type: Type.NUMBER, description: 'Panjang sheet dalam milimeter (mm). Konversi ke mm jika tertulis dalam cm (x10).' },
-          sheetWidthMm: { type: Type.NUMBER, description: 'Lebar sheet dalam milimeter (mm). Konversi ke mm jika tertulis dalam cm (x10).' },
-          quantityPcs: { type: Type.NUMBER, description: 'Jumlah order (qty) dalam pcs/lembar (angka murni tanpa pemisah ribuan).' },
-          poUnitPriceRp: { type: Type.NUMBER, description: 'Harga satuan per pcs / lembar dari PO dalam Rupiah (angka murni, tanpa PPN jika dipisah). 0 jika tidak tertulis.' },
+          topLayer: { type: 'string', description: 'Kode layer paling atas (mis. K125, K150, K200, K275, M100, M110, M125, M135, M150).' },
+          flute1Layer: { type: 'string', description: 'Hanya untuk Double Wall (CB/F): kode layer flute 1.' },
+          midLayer: { type: 'string', description: 'Kode layer tengah / medium.' },
+          flute2Layer: { type: 'string', description: 'Hanya untuk Double Wall (CB/F): kode layer flute 2.' },
+          botLayer: { type: 'string', description: 'Kode layer paling bawah.' },
+          sheetLengthMm: { type: 'number', description: 'Panjang sheet dalam milimeter (mm). Konversi ke mm jika tertulis dalam cm (x10).' },
+          sheetWidthMm: { type: 'number', description: 'Lebar sheet dalam milimeter (mm). Konversi ke mm jika tertulis dalam cm (x10).' },
+          quantityPcs: { type: 'number', description: 'Jumlah order (qty) dalam pcs/lembar (angka murni tanpa pemisah ribuan).' },
+          poUnitPriceRp: { type: 'number', description: 'Harga satuan per pcs / lembar dari PO dalam Rupiah (angka murni, tanpa PPN jika dipisah). 0 jika tidak tertulis.' },
         },
         required: ['rawSpecText'],
       },
@@ -148,28 +148,23 @@ export default async function handler(req: any, res: any) {
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
 
-    const parts: Array<
-      | { text: string }
-      | { inlineData: { mimeType: string; data: string } }
-    > = [];
+    const inputBlocks: Array<Record<string, unknown>> = [];
 
     for (const img of images.slice(0, 3)) {
       if (img?.data && img?.mimeType) {
-        parts.push({
-          inlineData: {
-            mimeType: String(img.mimeType),
-            data: String(img.data),
-          },
+        inputBlocks.push({
+          type: 'image',
+          mime_type: String(img.mimeType),
+          data: String(img.data),
         });
       }
     }
 
     if (pdfBase64) {
-      parts.push({
-        inlineData: {
-          mimeType: 'application/pdf',
-          data: pdfBase64,
-        },
+      inputBlocks.push({
+        type: 'document',
+        mime_type: 'application/pdf',
+        data: pdfBase64,
       });
     }
 
@@ -180,29 +175,38 @@ export default async function handler(req: any, res: any) {
     if (userNote.trim()) {
       promptText += `\n\n[CATATAN USER]\n${userNote.slice(0, 500)}`;
     }
-    parts.push({ text: promptText });
+    inputBlocks.push({ type: 'text', text: promptText });
 
-    const candidateModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+    const candidateModels = ['gemini-3.5-flash-lite', 'gemini-2.5-flash'];
     let lastError = 'Gagal mengekstrak dokumen PO.';
 
     for (const modelName of candidateModels) {
       try {
-        const resp = await withTimeout(
-          ai.models.generateContent({
+        const genConfig: Record<string, unknown> = {
+          max_output_tokens: 2048,
+        };
+        if (modelName.includes('3.5-flash-lite')) {
+          genConfig.thinking_level = 'minimal';
+        } else {
+          genConfig.temperature = 0.0;
+        }
+
+        const interaction = await withTimeout(
+          ai.interactions.create({
             model: modelName,
-            contents: [{ role: 'user', parts }],
-            config: {
-              temperature: 0.0,
-              maxOutputTokens: 2048,
-              responseMimeType: 'application/json',
-              responseSchema: PO_EXTRACTION_SCHEMA,
-              thinkingConfig: { thinkingBudget: 0 },
-            },
+            input: inputBlocks as any,
+            store: false,
+            generation_config: genConfig as any,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: PO_EXTRACTION_SCHEMA,
+            } as any,
           }),
           EXTRACTION_TIMEOUT_MS
         );
 
-        const rawJson = resp.text?.trim() || '';
+        const rawJson = interaction.output_text?.trim() || '';
         if (rawJson) {
           const parsed = JSON.parse(rawJson);
           res.status(200).json({

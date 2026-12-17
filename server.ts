@@ -10,15 +10,24 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Fast, verified, high-quota Gemini fallback chain (no slow Pro or broken aliases in auto-fallback)
+// Verified active fast Gemini fallback chain (no retired 2.5-flash-lite)
 const GEMINI_FALLBACK_CHAIN = [
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
   'gemini-4-hydrogen',
 ];
 
 const TTFT_TIMEOUT_MS = 13_000;
 const CHUNK_STALL_TIMEOUT_MS = 25_000;
+const EXTRACTION_TIMEOUT_MS = 18_000;
+
+function normalizeGeminiModel(rawModel: string): string {
+  const m = String(rawModel || '').trim();
+  if (!m || m === 'gemini-2.5-flash-lite' || m === 'gemini-2.0-flash' || m === 'gemini-1.5-flash') {
+    return 'gemini-3.5-flash-lite';
+  }
+  return m;
+}
 
 const OPENROUTER_FALLBACK_CHAIN = [
   'openrouter/free',
@@ -44,12 +53,14 @@ function isRecoverableModelError(errMsg: string): boolean {
     lower.includes('timed out') ||
     lower.includes('aborted') ||
     lower.includes('unavailable') ||
+    lower.includes('service_unavailable') ||
     lower.includes('high demand') ||
     lower.includes('overloaded') ||
     lower.includes('resource_exhausted') ||
     lower.includes('quota') ||
     lower.includes('rate limit') ||
     lower.includes('not found') ||
+    lower.includes('no longer available') ||
     lower.includes('not supported')
   );
 }
@@ -1045,8 +1056,8 @@ async function startServer() {
 
   app.get('/api/gemini/models', async (_req, res) => {
     const CURATED = [
+      { id: 'gemini-3.5-flash-lite', name: 'gemini-3.5-flash-lite', badge: 'Ultra Cepat' },
       { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', badge: 'Cepat & Stabil' },
-      { id: 'gemini-2.5-flash-lite', name: 'gemini-2.5-flash-lite', badge: 'Ultra Cepat' },
       { id: 'gemini-4-hydrogen', name: 'gemini-4-hydrogen', badge: 'Gemini 4 Flash' },
       { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', badge: 'Deep Reasoning' },
     ];
@@ -1062,8 +1073,8 @@ async function startServer() {
         const rawName = String(m.name || '').replace(/^models\//, '');
         if (!rawName) continue;
         if (
-          /^(gemini-1\.|gemini-2\.0|gemini-pro$|embedding|text-embedding|imagen|veo|lyria|aqa)/i.test(rawName) ||
-          /(embedding|tts|imagen|audio|live|transcribe|robotics|computer-use)/i.test(rawName)
+          /^(gemini-1\.|gemini-2\.0|gemini-2\.5-flash-lite|gemini-pro$|embedding|text-embedding|imagen|veo|lyria|aqa)/i.test(rawName) ||
+          /(embedding|tts|imagen|image|audio|live|transcribe|robotics|computer-use)/i.test(rawName)
         ) {
           continue;
         }
@@ -1120,23 +1131,26 @@ ${transcript}
 Tulis HANYA poin ringkasannya tanpa pembuka/penutup:`;
 
       let summaryText = '';
-      for (const modelName of ['gemini-2.5-flash-lite', 'gemini-2.5-flash']) {
+      for (const modelName of ['gemini-3.5-flash-lite', 'gemini-2.5-flash']) {
         try {
-          const resp = await withTimeout(
-            ai.models.generateContent({
+          const genConfig: Record<string, unknown> = { max_output_tokens: 350 };
+          if (modelName.includes('3.5-flash-lite')) {
+            genConfig.thinking_level = 'minimal';
+          } else {
+            genConfig.temperature = 0.1;
+          }
+          const interaction = await withTimeout(
+            ai.interactions.create({
               model: modelName,
-              contents: [{ role: 'user', parts: [{ text: prompt }] }],
-              config: {
-                temperature: 0.1,
-                maxOutputTokens: 350,
-                thinkingConfig: { thinkingBudget: 0 },
-              },
+              input: prompt,
+              store: false,
+              generation_config: genConfig as any,
             }),
             9000,
             'SUMMARIZE_TIMEOUT'
           );
-          if (resp.text && resp.text.trim()) {
-            summaryText = resp.text.trim();
+          if (interaction.output_text && interaction.output_text.trim()) {
+            summaryText = interaction.output_text.trim();
             break;
           }
         } catch {
@@ -1168,30 +1182,30 @@ Tulis HANYA poin ringkasannya tanpa pembuka/penutup:`;
     }
 
     const PO_EXTRACTION_SCHEMA = {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
-        isPoDocument: { type: Type.BOOLEAN },
-        poNumber: { type: Type.STRING },
-        poDate: { type: Type.STRING },
-        customerName: { type: Type.STRING },
-        notes: { type: Type.STRING },
+        isPoDocument: { type: 'boolean' },
+        poNumber: { type: 'string' },
+        poDate: { type: 'string' },
+        customerName: { type: 'string' },
+        notes: { type: 'string' },
         items: {
-          type: Type.ARRAY,
+          type: 'array',
           items: {
-            type: Type.OBJECT,
+            type: 'object',
             properties: {
-              itemName: { type: Type.STRING },
-              rawSpecText: { type: Type.STRING },
-              flute: { type: Type.STRING },
-              topLayer: { type: Type.STRING },
-              flute1Layer: { type: Type.STRING },
-              midLayer: { type: Type.STRING },
-              flute2Layer: { type: Type.STRING },
-              botLayer: { type: Type.STRING },
-              sheetLengthMm: { type: Type.NUMBER },
-              sheetWidthMm: { type: Type.NUMBER },
-              quantityPcs: { type: Type.NUMBER },
-              poUnitPriceRp: { type: Type.NUMBER },
+              itemName: { type: 'string' },
+              rawSpecText: { type: 'string' },
+              flute: { type: 'string' },
+              topLayer: { type: 'string' },
+              flute1Layer: { type: 'string' },
+              midLayer: { type: 'string' },
+              flute2Layer: { type: 'string' },
+              botLayer: { type: 'string' },
+              sheetLengthMm: { type: 'number' },
+              sheetWidthMm: { type: 'number' },
+              quantityPcs: { type: 'number' },
+              poUnitPriceRp: { type: 'number' },
             },
             required: ['rawSpecText'],
           },
@@ -1212,43 +1226,47 @@ ATURAN KETAT (0% HALUSINASI):
 
     try {
       const ai = getGeminiClient();
-      const parts: Array<
-        | { text: string }
-        | { inlineData: { mimeType: string; data: string } }
-      > = [];
+      const inputBlocks: Array<Record<string, unknown>> = [];
 
       for (const img of images.slice(0, 3)) {
         if (img?.data && img?.mimeType) {
-          parts.push({ inlineData: { mimeType: String(img.mimeType), data: String(img.data) } });
+          inputBlocks.push({ type: 'image', mime_type: String(img.mimeType), data: String(img.data) });
         }
       }
       if (pdfBase64) {
-        parts.push({ inlineData: { mimeType: 'application/pdf', data: pdfBase64 } });
+        inputBlocks.push({ type: 'document', mime_type: 'application/pdf', data: pdfBase64 });
       }
       let promptText = PO_EXTRACTION_PROMPT;
       if (documentText.trim()) promptText += `\n\n[TEKS DOKUMEN TERLAMPIR]\n${documentText.slice(0, 14000)}`;
       if (userNote.trim()) promptText += `\n\n[CATATAN USER]\n${userNote.slice(0, 500)}`;
-      parts.push({ text: promptText });
+      inputBlocks.push({ type: 'text', text: promptText });
 
       let lastError = 'Gagal mengekstrak dokumen PO.';
-      for (const modelName of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
+      for (const modelName of ['gemini-3.5-flash-lite', 'gemini-2.5-flash']) {
         try {
-          const resp = await withTimeout(
-            ai.models.generateContent({
+          const genConfig: Record<string, unknown> = { max_output_tokens: 2048 };
+          if (modelName.includes('3.5-flash-lite')) {
+            genConfig.thinking_level = 'minimal';
+          } else {
+            genConfig.temperature = 0.0;
+          }
+
+          const interaction = await withTimeout(
+            ai.interactions.create({
               model: modelName,
-              contents: [{ role: 'user', parts }],
-              config: {
-                temperature: 0.0,
-                maxOutputTokens: 2048,
-                responseMimeType: 'application/json',
-                responseSchema: PO_EXTRACTION_SCHEMA,
-                thinkingConfig: { thinkingBudget: 0 },
-              },
+              input: inputBlocks as any,
+              store: false,
+              generation_config: genConfig as any,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: PO_EXTRACTION_SCHEMA,
+              } as any,
             }),
-            TTFT_TIMEOUT_MS,
+            EXTRACTION_TIMEOUT_MS,
             'PO_EXTRACT_TIMEOUT'
           );
-          const rawJson = resp.text?.trim() || '';
+          const rawJson = interaction.output_text?.trim() || '';
           if (rawJson) {
             return res.json({ success: true, modelUsed: modelName, data: JSON.parse(rawJson) });
           }
@@ -1264,7 +1282,7 @@ ATURAN KETAT (0% HALUSINASI):
 
   app.post('/api/gemini/stream', async (req, res) => {
     const {
-      model = 'gemini-2.5-flash',
+      model: rawModel = 'gemini-3.5-flash-lite',
       messages = [],
       systemInstruction = '',
       temperature = 0.2,
@@ -1273,6 +1291,8 @@ ATURAN KETAT (0% HALUSINASI):
       useDeepReasoning = false,
       autoFallback = true,
     } = req.body || {};
+
+    const model = normalizeGeminiModel(rawModel);
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -1283,8 +1303,10 @@ ATURAN KETAT (0% HALUSINASI):
     }
 
     let clientDisconnected = false;
-    req.on('close', () => {
-      clientDisconnected = true;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+      }
     });
 
     const safeWrite = (raw: string) => {
@@ -1321,112 +1343,179 @@ ATURAN KETAT (0% HALUSINASI):
 
       const ai = getGeminiClient();
 
-      const formattedContents = messages.map(
-        (m: {
-          role: 'user' | 'assistant';
-          content: string;
-          images?: Array<{ mimeType: string; data: string }>;
-        }) => {
-          const parts: Array<
-            | { text: string }
-            | { inlineData: { mimeType: string; data: string } }
-          > = [];
+      type IncomingMsg = {
+        role: 'user' | 'assistant';
+        content: string;
+        images?: Array<{ mimeType: string; data: string }>;
+      };
 
-          if (Array.isArray(m.images)) {
-            for (const img of m.images) {
-              if (img.data && img.mimeType) {
-                parts.push({
-                  inlineData: {
-                    mimeType: img.mimeType,
-                    data: img.data,
-                  },
-                });
+      const interactionsInput = (messages as IncomingMsg[]).map((m) => {
+        const blocks: Array<Record<string, unknown>> = [];
+        if (Array.isArray(m.images)) {
+          for (const img of m.images) {
+            if (img.data && img.mimeType) {
+              if (img.mimeType === 'application/pdf') {
+                blocks.push({ type: 'document', mime_type: 'application/pdf', data: img.data });
+              } else {
+                blocks.push({ type: 'image', mime_type: img.mimeType, data: img.data });
               }
             }
           }
-
-          if (m.content) {
-            parts.push({ text: m.content });
-          } else if (parts.length === 0) {
-            parts.push({ text: ' ' });
-          }
-
-          return {
-            role: m.role === 'assistant' ? 'model' : 'user',
-            parts,
-          };
         }
-      );
+        if (m.content && m.content.trim()) {
+          blocks.push({ type: 'text', text: m.content });
+        } else if (blocks.length === 0) {
+          blocks.push({ type: 'text', text: ' ' });
+        }
+        return {
+          type: m.role === 'assistant' ? 'model_output' : 'user_input',
+          content: blocks,
+        };
+      });
+
+      const legacyContents = (messages as IncomingMsg[]).map((m) => {
+        const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+        if (Array.isArray(m.images)) {
+          for (const img of m.images) {
+            if (img.data && img.mimeType) {
+              parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
+            }
+          }
+        }
+        if (m.content) parts.push({ text: m.content });
+        else if (parts.length === 0) parts.push({ text: ' ' });
+        return { role: m.role === 'assistant' ? 'model' : 'user', parts };
+      });
 
       const runStreamWithModel = async (
         targetModel: string,
-        enableSearch: boolean
+        enableSearch: boolean,
+        switchedFrom?: string
       ) => {
         const startTime = Date.now();
-        const isGemini4 = targetModel.startsWith('gemini-4-');
-        const configObj: Record<string, unknown> = {
-          maxOutputTokens: useDeepReasoning ? 4096 : 2048,
-        };
-
-        if (!isGemini4) {
-          configObj.temperature = Number(temperature);
-          configObj.topP = Number(topP);
-        }
-
-        if (systemInstruction && systemInstruction.trim()) {
-          configObj.systemInstruction = systemInstruction.trim();
-        }
-
-        if (enableSearch) {
-          configObj.tools = [{ googleSearch: {} }];
-        }
-
-        if (!useDeepReasoning && targetModel.includes('2.5-flash')) {
-          configObj.thinkingConfig = { thinkingBudget: 0 };
-        }
 
         sendEvent({
           type: 'status',
-          phase: 'connecting',
+          phase: switchedFrom ? 'switching' : 'connecting',
           model: targetModel,
-          message: `Menghubungkan ke ${targetModel}...`,
+          message: switchedFrom
+            ? `Beralih otomatis ke ${targetModel}...`
+            : `Menghubungkan ke ${targetModel}...`,
         });
 
-        const responseStream = await withTimeout(
-          ai.models.generateContentStream({
-            model: targetModel,
-            contents: formattedContents,
-            config: configObj,
-          }),
+        // Legacy fallback only for Gemma models from Refresh Live
+        if (targetModel.startsWith('gemma-')) {
+          const configObj: Record<string, unknown> = {
+            maxOutputTokens: useDeepReasoning ? 4096 : 2048,
+            temperature: Number(temperature),
+            topP: Number(topP),
+          };
+          if (systemInstruction && String(systemInstruction).trim()) {
+            configObj.systemInstruction = String(systemInstruction).trim();
+          }
+          const responseStream = await withTimeout(
+            ai.models.generateContentStream({
+              model: targetModel,
+              contents: legacyContents,
+              config: configObj,
+            }),
+            TTFT_TIMEOUT_MS,
+            'TTFT_TIMEOUT'
+          );
+          const iterator = responseStream[Symbol.asyncIterator]();
+          let receivedFirstToken = false;
+          while (!clientDisconnected) {
+            const remainingTtftMs = Math.max(1500, TTFT_TIMEOUT_MS - (Date.now() - startTime));
+            const nextStep = await withTimeout(
+              iterator.next(),
+              receivedFirstToken ? CHUNK_STALL_TIMEOUT_MS : remainingTtftMs,
+              receivedFirstToken ? 'STREAM_STALL' : 'TTFT_TIMEOUT'
+            );
+            if (nextStep.done) break;
+            const c = nextStep.value as GenerateContentResponse;
+            if (c.text) {
+              if (!receivedFirstToken) {
+                receivedFirstToken = true;
+                if (switchedFrom) {
+                  sendEvent({ type: 'model_switched', fromModel: switchedFrom, toModel: targetModel });
+                }
+                sendEvent({ type: 'status', phase: 'streaming', model: targetModel, message: `Menulis jawaban (${targetModel})...` });
+              }
+              sendEvent({ type: 'chunk', text: c.text, activeModel: targetModel });
+            }
+          }
+          if (!receivedFirstToken && !clientDisconnected) {
+            throw new Error('TTFT_TIMEOUT: Model tidak menghasilkan teks.');
+          }
+          return;
+        }
+
+        // Primary path: Interactions API (ai.interactions.create)
+        const isGemini4 = targetModel.startsWith('gemini-4-');
+        const isFlashLite35 = targetModel.includes('3.5-flash-lite');
+        const genConfig: Record<string, unknown> = {
+          max_output_tokens: useDeepReasoning ? 4096 : 2048,
+        };
+        if (isFlashLite35) {
+          genConfig.thinking_level = useDeepReasoning ? 'medium' : 'minimal';
+        } else if (isGemini4) {
+          genConfig.thinking_level = useDeepReasoning ? 'high' : 'low';
+        } else {
+          genConfig.temperature = Number(temperature);
+          genConfig.top_p = Number(topP);
+        }
+
+        const params: Record<string, unknown> = {
+          model: targetModel,
+          input:
+            interactionsInput.length > 0
+              ? interactionsInput
+              : [{ type: 'user_input', content: [{ type: 'text', text: 'Halo' }] }],
+          store: false,
+          stream: true,
+          generation_config: genConfig,
+        };
+        if (systemInstruction && String(systemInstruction).trim()) {
+          params.system_instruction = String(systemInstruction).trim();
+        }
+        if (enableSearch) {
+          params.tools = [{ type: 'google_search' }];
+        }
+
+        const stream = await withTimeout(
+          ai.interactions.create(params as any) as unknown as Promise<AsyncIterable<any>>,
           TTFT_TIMEOUT_MS,
           'TTFT_TIMEOUT'
         );
 
-        const iterator = responseStream[Symbol.asyncIterator]();
+        const iterator = stream[Symbol.asyncIterator]();
         let receivedFirstToken = false;
 
         while (!clientDisconnected) {
-          const remainingTtftMs = Math.max(
-            1500,
-            TTFT_TIMEOUT_MS - (Date.now() - startTime)
-          );
-          const stepTimeoutMs = receivedFirstToken
-            ? CHUNK_STALL_TIMEOUT_MS
-            : remainingTtftMs;
-
+          const remainingTtftMs = Math.max(1500, TTFT_TIMEOUT_MS - (Date.now() - startTime));
           const nextStep = await withTimeout(
             iterator.next(),
-            stepTimeoutMs,
+            receivedFirstToken ? CHUNK_STALL_TIMEOUT_MS : remainingTtftMs,
             receivedFirstToken ? 'STREAM_STALL' : 'TTFT_TIMEOUT'
           );
-
           if (nextStep.done) break;
 
-          const c = nextStep.value as GenerateContentResponse;
-          const textChunk = c.text;
+          const ev = nextStep.value;
+          if (ev?.event_type === 'error') {
+            const errCode = ev.error?.code ? `[${ev.error.code}] ` : '';
+            throw new Error(`${errCode}${ev.error?.message || 'INTERACTION_STREAM_ERROR'}`);
+          }
+
+          const textChunk =
+            ev?.event_type === 'step.delta' && ev.delta?.type === 'text'
+              ? ev.delta.text
+              : '';
           if (textChunk) {
             if (!receivedFirstToken) {
               receivedFirstToken = true;
+              if (switchedFrom) {
+                sendEvent({ type: 'model_switched', fromModel: switchedFrom, toModel: targetModel });
+              }
               sendEvent({
                 type: 'status',
                 phase: 'streaming',
@@ -1453,26 +1542,13 @@ ATURAN KETAT (0% HALUSINASI):
       for (let i = 0; i < candidateModels.length; i++) {
         if (clientDisconnected) break;
         const candidate = candidateModels[i];
-        const isFallbackAttempt = i > 0;
+        const switchedFrom = i > 0 ? candidateModels[i - 1] : undefined;
 
         try {
-          if (isFallbackAttempt) {
-            sendEvent({
-              type: 'status',
-              phase: 'switching',
-              model: candidate,
-              message: `Beralih otomatis ke ${candidate}...`,
-            });
-            sendEvent({
-              type: 'model_switched',
-              fromModel: candidateModels[i - 1],
-              toModel: candidate,
-            });
-          }
-
           await runStreamWithModel(
             candidate,
-            i === 0 ? Boolean(useSearchGrounding) : false
+            i === 0 ? Boolean(useSearchGrounding) : false,
+            switchedFrom
           );
           succeeded = true;
           break;
@@ -1489,7 +1565,7 @@ ATURAN KETAT (0% HALUSINASI):
               errMsg.toLowerCase().includes('search'))
           ) {
             try {
-              await runStreamWithModel(candidate, false);
+              await runStreamWithModel(candidate, false, switchedFrom);
               succeeded = true;
               break;
             } catch (retryWithoutSearchErr: unknown) {
@@ -1512,13 +1588,19 @@ ATURAN KETAT (0% HALUSINASI):
       sendEvent({ type: 'done' });
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
+      const lower = errMsg.toLowerCase();
       const isTimeout = errMsg.includes('TTFT_TIMEOUT') || errMsg.includes('STREAM_STALL');
-      const isRateLimit =
-        errMsg.includes('429') ||
+      const isOverloaded =
         errMsg.includes('503') ||
-        errMsg.includes('RESOURCE_EXHAUSTED') ||
-        errMsg.toLowerCase().includes('quota') ||
-        errMsg.toLowerCase().includes('high demand');
+        lower.includes('high demand') ||
+        lower.includes('service_unavailable') ||
+        lower.includes('overloaded');
+      const isRateLimit =
+        !isOverloaded &&
+        (errMsg.includes('429') ||
+          errMsg.includes('RESOURCE_EXHAUSTED') ||
+          lower.includes('quota') ||
+          lower.includes('rate limit'));
 
       sendEvent({
         type: 'error',
@@ -1526,9 +1608,11 @@ ATURAN KETAT (0% HALUSINASI):
         isTimeout,
         model,
         message: isTimeout
-          ? 'Model Gemini tidak merespons dalam batas 13 detik (TTFT Timeout). Silakan kirim ulang atau pilih gemini-2.5-flash-lite.'
+          ? 'Model Gemini tidak merespons dalam batas 13 detik (TTFT Timeout). Silakan kirim ulang atau pilih gemini-3.5-flash-lite.'
+          : isOverloaded
+          ? 'Server Google Gemini sedang mengalami lonjakan trafik sementara (503). Silakan kirim ulang dalam beberapa detik.'
           : isRateLimit
-          ? 'Seluruh model cadangan sedang mengalami antrean tinggi (429/503). Silakan coba beberapa saat lagi.'
+          ? 'Batas kuota permintaan API (429) sedang penuh sementara. Silakan tunggu sebentar lalu kirim ulang.'
           : errMsg,
       });
     } finally {

@@ -19,8 +19,8 @@ function resolveServerApiKey(): string {
 }
 
 const CURATED_GEMINI_MODELS = [
+  { id: 'gemini-3.5-flash-lite', name: 'gemini-3.5-flash-lite', badge: 'Ultra Cepat' },
   { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', badge: 'Cepat & Stabil' },
-  { id: 'gemini-2.5-flash-lite', name: 'gemini-2.5-flash-lite', badge: 'Ultra Cepat' },
   { id: 'gemini-4-hydrogen', name: 'gemini-4-hydrogen', badge: 'Gemini 4 Flash' },
   { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', badge: 'Deep Reasoning' },
 ];
@@ -55,12 +55,12 @@ export default async function handler(req: any, res: any) {
       for await (const m of pager) {
         const rawName = String(m.name || '').replace(/^models\//, '');
         if (!rawName) continue;
-        // Skip deprecated, embedding, tts, image-only, audio-only, robotics models
+        // Skip deprecated/retired, embedding, tts, image-only, audio-only, robotics models
         if (
-          /^(gemini-1\.|gemini-2\.0|gemini-pro$|embedding|text-embedding|imagen|veo|lyria|aqa)/i.test(
+          /^(gemini-1\.|gemini-2\.0|gemini-2\.5-flash-lite|gemini-pro$|embedding|text-embedding|imagen|veo|lyria|aqa)/i.test(
             rawName
           ) ||
-          /(embedding|tts|imagen|audio|live|transcribe|robotics|computer-use)/i.test(rawName)
+          /(embedding|tts|imagen|image|audio|live|transcribe|robotics|computer-use)/i.test(rawName)
         ) {
           continue;
         }
