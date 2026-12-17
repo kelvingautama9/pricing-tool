@@ -2,27 +2,37 @@ import { GoogleGenAI, GenerateContentResponse } from '@google/genai';
 
 export const config = {
   runtime: 'nodejs',
+  maxDuration: 60,
 };
 
-// Production-hardened Gemini fallback chain: highest quota, lowest latency, zero experimental 404/preview bottlenecks
+export const maxDuration = 60;
+
+// Fast, verified, high-quota Gemini fallback chain (no slow Pro or broken preview aliases in auto-fallback)
 const GEMINI_FALLBACK_CHAIN = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-flash-latest',
-  'gemini-2.5-pro',
-  'gemini-3.1-flash-lite',
-  'gemini-3.1-pro-preview',
+  'gemini-4-hydrogen',
 ];
+
+// Strict 13-second Time-To-First-Token (TTFT) timeout per model
+const TTFT_TIMEOUT_MS = 13_000;
+// Inter-chunk stall protection once streaming has started
+const CHUNK_STALL_TIMEOUT_MS = 25_000;
 
 function isRecoverableModelError(errMsg: string): boolean {
   const lower = errMsg.toLowerCase();
   return (
+    errMsg.includes('TTFT_TIMEOUT') ||
+    errMsg.includes('STREAM_STALL') ||
     errMsg.includes('503') ||
     errMsg.includes('429') ||
     errMsg.includes('404') ||
     errMsg.includes('500') ||
     errMsg.includes('502') ||
     errMsg.includes('504') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('aborted') ||
     lower.includes('unavailable') ||
     lower.includes('high demand') ||
     lower.includes('overloaded') ||
@@ -43,6 +53,60 @@ function resolveServerApiKey(): string {
     process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
     '';
   return raw.replace(/^["']|["']$/g, '').trim();
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, errorCode: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${errorCode}: Model tidak merespons dalam ${Math.round(ms / 1000)} detik.`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function buildModelConfig(
+  targetModel: string,
+  opts: {
+    temperature: number;
+    topP: number;
+    systemInstruction: string;
+    enableSearch: boolean;
+    useDeepReasoning: boolean;
+  }
+): Record<string, unknown> {
+  const isGemini4 = targetModel.startsWith('gemini-4-');
+  const configObj: Record<string, unknown> = {
+    maxOutputTokens: opts.useDeepReasoning ? 4096 : 2048,
+  };
+
+  if (!isGemini4) {
+    configObj.temperature = Number(opts.temperature);
+    configObj.topP = Number(opts.topP);
+  }
+
+  if (opts.systemInstruction && opts.systemInstruction.trim()) {
+    configObj.systemInstruction = opts.systemInstruction.trim();
+  }
+
+  if (opts.enableSearch) {
+    configObj.tools = [{ googleSearch: {} }];
+  }
+
+  // Disable hidden thinking latency on 2.5 Flash/Flash-Lite unless Deep Reasoning is explicitly enabled
+  if (!opts.useDeepReasoning && targetModel.includes('2.5-flash')) {
+    configObj.thinkingConfig = { thinkingBudget: 0 };
+  }
+
+  return configObj;
 }
 
 export default async function handler(req: any, res: any) {
@@ -70,6 +134,7 @@ export default async function handler(req: any, res: any) {
     topP = 0.95,
     useSearchGrounding = false,
     useDeepReasoning = false,
+    autoFallback = true,
   } = parsedBody;
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -80,12 +145,31 @@ export default async function handler(req: any, res: any) {
     res.flushHeaders();
   }
 
-  const sendEvent = (payload: Record<string, unknown>) => {
-    res.write(`data: ${JSON.stringify(payload)}\n\n`);
-    if (typeof res.flush === 'function') {
-      res.flush();
+  let clientDisconnected = false;
+  req.on?.('close', () => {
+    clientDisconnected = true;
+  });
+
+  const safeWrite = (raw: string) => {
+    if (clientDisconnected || res.writableEnded) return;
+    try {
+      res.write(raw);
+      if (typeof res.flush === 'function') {
+        res.flush();
+      }
+    } catch {
+      clientDisconnected = true;
     }
   };
+
+  const sendEvent = (payload: Record<string, unknown>) => {
+    safeWrite(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  // Heartbeat keep-alive comment every 3.5s so mobile networks & reverse proxies never close the stream prematurely
+  const heartbeat = setInterval(() => {
+    safeWrite(': ping\n\n');
+  }, 3500);
 
   try {
     const apiKey = resolveServerApiKey();
@@ -95,9 +179,8 @@ export default async function handler(req: any, res: any) {
         isMissingKey: true,
         model,
         message:
-          'Variabel GEMINI_API_KEY belum terbaca pada deployment Vercel ini. Karena Anda baru menambahkan GEMINI_API_KEY di Vercel Settings > Environment Variables, silakan buka tab "Deployments" di Vercel lalu klik titik tiga (...) > "Redeploy" (atau lakukan git push baru) agar kunci API aktif di server.',
+          'Variabel GEMINI_API_KEY belum terbaca pada deployment Vercel ini. Pastikan GEMINI_API_KEY sudah diatur di Settings > Environment Variables lalu lakukan Redeploy.',
       });
-      res.end();
       return;
     }
 
@@ -150,56 +233,102 @@ export default async function handler(req: any, res: any) {
     const runStreamWithModel = async (
       targetModel: string,
       enableSearch: boolean
-    ) => {
-      const configObj: Record<string, unknown> = {
-        temperature: Number(temperature),
-        topP: Number(topP),
-      };
-
-      if (systemInstruction && systemInstruction.trim()) {
-        configObj.systemInstruction = systemInstruction.trim();
-      }
-
-      if (enableSearch) {
-        configObj.tools = [{ googleSearch: {} }];
-      }
-
-      if (
-        !useDeepReasoning &&
-        (targetModel.includes('2.5-flash') || targetModel.includes('flash-latest'))
-      ) {
-        configObj.thinkingConfig = { thinkingBudget: 0 };
-      }
-
-      const responseStream = await ai.models.generateContentStream({
-        model: targetModel,
-        contents: formattedContents,
-        config: configObj,
+    ): Promise<boolean> => {
+      const startTime = Date.now();
+      const configObj = buildModelConfig(targetModel, {
+        temperature,
+        topP,
+        systemInstruction,
+        enableSearch,
+        useDeepReasoning: Boolean(useDeepReasoning),
       });
 
-      for await (const chunk of responseStream) {
-        const c = chunk as GenerateContentResponse;
+      sendEvent({
+        type: 'status',
+        phase: 'connecting',
+        model: targetModel,
+        message: `Menghubungkan ke ${targetModel}...`,
+      });
+
+      // Enforce 13-second TTFT budget across both connection setup AND arrival of first text token
+      const responseStream = await withTimeout(
+        ai.models.generateContentStream({
+          model: targetModel,
+          contents: formattedContents,
+          config: configObj,
+        }),
+        TTFT_TIMEOUT_MS,
+        'TTFT_TIMEOUT'
+      );
+
+      const iterator = responseStream[Symbol.asyncIterator]();
+      let receivedFirstToken = false;
+
+      while (!clientDisconnected) {
+        const remainingTtftMs = Math.max(
+          1500,
+          TTFT_TIMEOUT_MS - (Date.now() - startTime)
+        );
+        const stepTimeoutMs = receivedFirstToken
+          ? CHUNK_STALL_TIMEOUT_MS
+          : remainingTtftMs;
+
+        const nextStep = await withTimeout(
+          iterator.next(),
+          stepTimeoutMs,
+          receivedFirstToken ? 'STREAM_STALL' : 'TTFT_TIMEOUT'
+        );
+
+        if (nextStep.done) {
+          break;
+        }
+
+        const c = nextStep.value as GenerateContentResponse;
         const textChunk = c.text;
         if (textChunk) {
+          if (!receivedFirstToken) {
+            receivedFirstToken = true;
+            sendEvent({
+              type: 'status',
+              phase: 'streaming',
+              model: targetModel,
+              message: `Menulis jawaban (${targetModel})...`,
+            });
+          }
           sendEvent({ type: 'chunk', text: textChunk, activeModel: targetModel });
         }
       }
+
+      if (!receivedFirstToken && !clientDisconnected) {
+        throw new Error('TTFT_TIMEOUT: Model tidak menghasilkan teks.');
+      }
+
+      return receivedFirstToken;
     };
 
-    const candidateModels = [
-      model,
-      ...GEMINI_FALLBACK_CHAIN.filter((m) => m !== model),
-    ];
+    const candidateModels = autoFallback
+      ? [
+          model,
+          ...GEMINI_FALLBACK_CHAIN.filter((m) => m !== model),
+        ].slice(0, 3)
+      : [model];
 
     let succeeded = false;
     let lastError: unknown = null;
 
     for (let i = 0; i < candidateModels.length; i++) {
+      if (clientDisconnected) break;
       const candidate = candidateModels[i];
       const isFallbackAttempt = i > 0;
 
       try {
         if (isFallbackAttempt) {
+          sendEvent({
+            type: 'status',
+            phase: 'switching',
+            model: candidate,
+            message: `Beralih otomatis ke ${candidate}...`,
+          });
           sendEvent({
             type: 'model_switched',
             fromModel: candidateModels[i - 1],
@@ -218,6 +347,7 @@ export default async function handler(req: any, res: any) {
         const errMsg =
           attemptErr instanceof Error ? attemptErr.message : String(attemptErr);
 
+        // If search grounding caused a 400 on primary model, retry same model without search
         if (
           i === 0 &&
           useSearchGrounding &&
@@ -236,20 +366,20 @@ export default async function handler(req: any, res: any) {
 
         const latestMsg =
           lastError instanceof Error ? lastError.message : String(lastError);
-        if (!isRecoverableModelError(latestMsg)) {
+        if (!autoFallback || !isRecoverableModelError(latestMsg)) {
           break;
         }
       }
     }
 
-    if (!succeeded && lastError) {
+    if (!succeeded && !clientDisconnected && lastError) {
       throw lastError;
     }
 
     sendEvent({ type: 'done' });
-    res.end();
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);
+    const isTimeout = errMsg.includes('TTFT_TIMEOUT') || errMsg.includes('STREAM_STALL');
     const isRateLimit =
       errMsg.includes('429') ||
       errMsg.includes('503') ||
@@ -260,11 +390,18 @@ export default async function handler(req: any, res: any) {
     sendEvent({
       type: 'error',
       isRateLimit,
+      isTimeout,
       model,
-      message: isRateLimit
+      message: isTimeout
+        ? 'Model Gemini tidak merespons dalam batas 13 detik (TTFT Timeout). Silakan kirim ulang atau pilih gemini-2.5-flash-lite.'
+        : isRateLimit
         ? 'Seluruh model cadangan sedang mengalami antrean tinggi (429/503). Silakan coba beberapa saat lagi.'
         : errMsg,
     });
-    res.end();
+  } finally {
+    clearInterval(heartbeat);
+    if (!res.writableEnded) {
+      res.end();
+    }
   }
 }

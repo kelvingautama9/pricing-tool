@@ -34,6 +34,7 @@ import {
   Download,
   Mic,
   MicOff,
+  ScanLine,
 } from 'lucide-react';
 import { parseDocumentFile } from '../utils/documentParser';
 import {
@@ -47,7 +48,11 @@ import {
   ChatImageAttachment,
   ChatFileAttachment,
   AIServerConfig,
+  MAX_RECENT_MESSAGES,
+  StreamStatusEvent,
   executeChatStream,
+  fetchLiveGeminiModels,
+  summarizeConversationHistory,
   parseRoleMarkdownFile,
   roleToMarkdown,
   extractCodeArtifact,
@@ -61,6 +66,7 @@ import {
 } from '../utils/aiEngine';
 import {
   estimateTokens,
+  classifyQueryIntent,
   buildSmartRagAndPreCalcContext,
   getCachedAIResponse,
   setCachedAIResponse,
@@ -68,6 +74,11 @@ import {
   extractSpecsFromText,
   DetectedSpecAction,
 } from '../utils/contextSniffer';
+import {
+  analyzePoAttachments,
+  formatPoReportForAiPrompt,
+  PoValidationReport,
+} from '../utils/poAnalyzer';
 import { triggerHaptic } from '../utils/hapticsAndImport';
 import {
   PricingCalculationResult,
@@ -76,6 +87,8 @@ import {
   formatRupiah,
 } from '../utils/pricingEngine';
 import { RichMessageContent } from './RichMessageContent';
+import { PoValidationCard } from './PoValidationCard';
+import type { BatchRowItem } from './BatchCalculator';
 
 interface AIChatWorkspaceProps {
   activeCalculation: PricingCalculationResult;
@@ -84,6 +97,7 @@ interface AIChatWorkspaceProps {
   activeThread: ChatThread;
   onUpdateThread: (updater: (thread: ChatThread) => ChatThread) => void;
   onApplySpecToCalculator?: (spec: Partial<PricingInput>, customerId?: string | null, title?: string) => void;
+  onApplyPoToBatch?: (items: BatchRowItem[], customerId?: string | null) => void;
 }
 
 const STORAGE_KEY_AI_ROLES = 'mypak_ai_roles_v2';
@@ -96,6 +110,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   activeThread,
   onUpdateThread,
   onApplySpecToCalculator,
+  onApplyPoToBatch,
 }) => {
   // 1. Model & Provider State
   const [selectedModelId, setSelectedModelId] = useState<string>('gemini-2.5-flash');
@@ -140,6 +155,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     return {
       localEndpoint: 'http://localhost:1234',
       qwenEndpoint: 'https://openrouter.ai/api/v1/chat/completions',
+      autoFallback: true,
     };
   });
   const [temperature, setTemperature] = useState<number>(0.2);
@@ -186,6 +202,9 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   const cameraStreamRef = useRef<MediaStream | null>(null);
 
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
+  const [liveStreamStatus, setLiveStreamStatus] = useState<StreamStatusEvent | null>(null);
+  const [streamElapsedSec, setStreamElapsedSec] = useState<number>(0);
+  const [isRefreshingGeminiModels, setIsRefreshingGeminiModels] = useState<boolean>(false);
   const [rateLimitBanner, setRateLimitBanner] = useState<{
     active: boolean;
     failedModel: string;
@@ -203,7 +222,21 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   const fileAttachInputRef = useRef<HTMLInputElement>(null);
   const galleryAttachInputRef = useRef<HTMLInputElement>(null);
   const cameraNativeInputRef = useRef<HTMLInputElement>(null);
+  const poScanInputRef = useRef<HTMLInputElement>(null);
   const roleImportInputRef = useRef<HTMLInputElement>(null);
+
+  // Live streaming elapsed timer (tracks seconds against 13s TTFT budget)
+  useEffect(() => {
+    if (!isStreaming) {
+      setStreamElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setStreamElapsedSec((Date.now() - startedAt) / 1000);
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [isStreaming]);
 
   useEffect(() => {
     try {
@@ -221,9 +254,21 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     }
   }, [serverConfig]);
 
-  // Gabungkan model statis dengan seluruh model lokal yang terdeteksi
+  // Gabungkan model statis dengan model Live Gemini & seluruh model lokal yang terdeteksi
   const allAvailableModels = useMemo<AIModelOption[]>(() => {
-    const nonLocal = AI_MODELS.filter((m) => m.provider !== 'local');
+    const baseNonLocal = AI_MODELS.filter((m) => m.provider !== 'local');
+    const existingIds = new Set(baseNonLocal.map((m) => m.id));
+    const extraGemini: AIModelOption[] = (serverConfig.liveGeminiModels || [])
+      .filter((m) => !existingIds.has(m.id))
+      .map((m) => ({
+        id: m.id,
+        name: m.name || m.id,
+        provider: 'gemini' as const,
+        badge: m.badge || 'Gemini Live',
+        description: '',
+      }));
+    const nonLocal: AIModelOption[] = [...baseNonLocal, ...extraGemini];
+
     const localDetected = (serverConfig.detectedLocalModels || []).map((dm) => ({
       id: dm.id,
       name: dm.name || dm.id,
@@ -255,13 +300,36 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
         description: '',
       },
     ];
-  }, [serverConfig.detectedLocalModels, serverConfig.localEndpoint]);
+  }, [
+    serverConfig.detectedLocalModels,
+    serverConfig.localEndpoint,
+    serverConfig.liveGeminiModels,
+  ]);
 
   const activeModelObj: AIModelOption =
     allAvailableModels.find((m) => m.id === selectedModelId) ||
     allAvailableModels[0];
   const activeRoleObj: Role =
     roles.find((r) => r.id === activeRoleId) || roles[0] || BUILT_IN_ROLES[0];
+
+  // Handler: Refresh Live daftar model Google Gemini dari API server
+  const handleRefreshGeminiModels = async () => {
+    if (isRefreshingGeminiModels) return;
+    triggerHaptic('light');
+    setIsRefreshingGeminiModels(true);
+    try {
+      const liveModels = await fetchLiveGeminiModels();
+      if (liveModels.length > 0) {
+        setServerConfig((prev) => ({
+          ...prev,
+          liveGeminiModels: liveModels,
+          lastGeminiRefreshAt: Date.now(),
+        }));
+      }
+    } finally {
+      setIsRefreshingGeminiModels(false);
+    }
+  };
 
   // Handler: Deteksi model dari server lokal (Ollama / LM Studio / Cloudflare Tunnel)
   const handleDetectLocalModels = async (endpointToTest?: string) => {
@@ -626,9 +694,9 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     triggerHaptic('light');
 
     files.forEach((file) => {
-      // 1. Image / Photo from Gallery or Camera -> Auto-Resize & Smart WebP/JPEG Compression (<150KB)
+      // 1. Image / Photo from Gallery or Camera -> Auto-Resize & Crisp PO Compression (1400px / 0.84)
       if (file.type.startsWith('image/')) {
-        compressImageFileToBase64(file, 1280, 0.82)
+        compressImageFileToBase64(file, 1400, 0.84)
           .then((compressed) => {
             if (compressed.base64Data) {
               setAttachedImages((prev) => [
@@ -791,6 +859,70 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
     e.target.value = '';
   };
 
+  // Dedicated 1-Click Scan PO Upload Handler (Foto / PDF / Excel / Word -> auto-analyze & validate)
+  const handleScanPoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    e.target.value = '';
+
+    triggerHaptic('medium');
+    setPlusMenuOpen(false);
+
+    const newImages: ChatImageAttachment[] = [];
+    const newFiles: ChatFileAttachment[] = [];
+
+    for (const file of files) {
+      if (file.type.startsWith('image/')) {
+        try {
+          const compressed = await compressImageFileToBase64(file, 1400, 0.84);
+          if (compressed.base64Data) {
+            newImages.push({
+              id: `po-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: file.name,
+              mimeType: compressed.mimeType,
+              data: compressed.base64Data,
+              previewUrl: compressed.previewUrl,
+            });
+          }
+        } catch {
+          // Ignore single image failure
+        }
+      } else {
+        try {
+          const parsed = await parseDocumentFile(file);
+          newFiles.push({
+            id: parsed.id,
+            name: parsed.name,
+            ext: parsed.ext,
+            sizeLabel: parsed.sizeLabel,
+            textContent: parsed.textContent,
+            base64Data: parsed.base64Data,
+            mimeType: parsed.mimeType,
+            summary: parsed.summary,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const ext = file.name.split('.').pop()?.toLowerCase() || 'txt';
+          newFiles.push({
+            id: `po-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name,
+            ext,
+            sizeLabel: formatFileSize(file.size),
+            textContent: `Dokumen PO "${file.name}" terlampir (${msg}).`,
+          });
+        }
+      }
+    }
+
+    if (newImages.length > 0 || newFiles.length > 0) {
+      const promptNote =
+        inputText.trim() ||
+        'Tolong scan & validasi dokumen PO terlampir, cocokkan customer dan bandingkan harga dengan sistem MYPAK.';
+      await handleSendMessage(promptNote, undefined, newImages, newFiles);
+    }
+  };
+
   // Live Camera Modal Lifecycle
   const stopCameraStream = () => {
     if (cameraStreamRef.current) {
@@ -923,13 +1055,21 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   };
 
   // Send Chat Message Lifecycle
-  const handleSendMessage = async (overrideText?: string, overrideModelId?: string) => {
+  const handleSendMessage = async (
+    overrideText?: string,
+    overrideModelId?: string,
+    overrideImages?: ChatImageAttachment[],
+    overrideFiles?: ChatFileAttachment[]
+  ) => {
     if (isListening) {
       stopVoiceListening();
     }
     const textToSend = (overrideText ?? inputText).trim();
+    const effectiveImages = overrideImages ?? attachedImages;
+    const effectiveFiles = overrideFiles ?? attachedFiles;
+
     if (
-      (!textToSend && attachedImages.length === 0 && attachedFiles.length === 0) ||
+      (!textToSend && effectiveImages.length === 0 && effectiveFiles.length === 0) ||
       isStreaming
     )
       return;
@@ -949,11 +1089,11 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
       role: 'user',
       content:
         textToSend ||
-        (attachedImages.length > 0
-          ? 'Tolong analisis foto/gambar terlampir.'
-          : `Tolong analisis file (${attachedFiles.map((f) => f.name).join(', ')}) terlampir.`),
-      images: attachedImages.length > 0 ? [...attachedImages] : undefined,
-      files: attachedFiles.length > 0 ? [...attachedFiles] : undefined,
+        (effectiveImages.length > 0
+          ? 'Tolong analisis foto/gambar PO terlampir.'
+          : `Tolong analisis file (${effectiveFiles.map((f) => f.name).join(', ')}) terlampir.`),
+      images: effectiveImages.length > 0 ? [...effectiveImages] : undefined,
+      files: effectiveFiles.length > 0 ? [...effectiveFiles] : undefined,
       createdAt: Date.now(),
     };
 
@@ -983,17 +1123,21 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
       messages: [...updatedHistory, assistantPlaceholder],
     }));
 
-    if (!overrideText) {
+    if (!overrideText || overrideImages || overrideFiles) {
       setInputText('');
       setAttachedImages([]);
       setAttachedFiles([]);
     }
 
-    // 3. INSTANT RESPONSE CACHE CHECK (0ms Latency for repeated queries with identical context)
+    const hasAttachments = Boolean(
+      (userMsg.images && userMsg.images.length > 0) ||
+        (userMsg.files && userMsg.files.length > 0)
+    );
+
+    // 1. INSTANT RESPONSE CACHE CHECK (0ms Latency for repeated text-only queries)
     const canUseCache =
       Boolean(textToSend) &&
-      !userMsg.images?.length &&
-      !userMsg.files?.length &&
+      !hasAttachments &&
       !useSearchGrounding;
     const cachedHit = canUseCache
       ? getCachedAIResponse(textToSend, calculatorSnapshot, activeRoleObj.id)
@@ -1026,6 +1170,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
           requestAnimationFrame(tickCached);
         } else {
           setIsStreaming(false);
+          setLiveStreamStatus(null);
           triggerHaptic('success');
         }
       };
@@ -1033,17 +1178,113 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
       return;
     }
 
-    // 1 & 2. SMART CONTEXT ROUTER (MINI-RAG) + DETERMINISTIC PRE-CALCULATION ENGINE
-    const smartDynamicContext = buildSmartRagAndPreCalcContext(
-      userMsg.content,
-      customers,
-      selectedCustomerId,
-      activeCalculation.input
-    );
-
     setIsStreaming(true);
     const controller = new AbortController();
     abortControllerRef.current = controller;
+
+    // 2. LAZY INTENT CLASSIFIER (Hemat 60–80% token untuk chitchat & pertanyaan umum)
+    const queryIntent = classifyQueryIntent(userMsg.content, customers, hasAttachments);
+
+    // 3. ROLLING 10-MESSAGE ML MEMORY SUMMARIZER
+    let activeRollingSummary = activeThread.rollingSummary || '';
+    const prevSummarizedCount = activeThread.summarizedCount || 0;
+    const overflowCount = updatedHistory.length - MAX_RECENT_MESSAGES;
+
+    if (overflowCount > prevSummarizedCount && !controller.signal.aborted) {
+      setLiveStreamStatus({
+        phase: 'summarizing',
+        model: 'gemini-2.5-flash-lite',
+        message: `Meringkas ${overflowCount - prevSummarizedCount} pesan lama ke memori ringkas...`,
+      });
+      const sliceToSummarize = updatedHistory.slice(prevSummarizedCount, overflowCount);
+      try {
+        activeRollingSummary = await summarizeConversationHistory(
+          activeRollingSummary,
+          sliceToSummarize
+        );
+        onUpdateThread((t) => ({
+          ...t,
+          rollingSummary: activeRollingSummary,
+          summarizedCount: overflowCount,
+        }));
+      } catch {
+        // Proceed smoothly if summarizer fails
+      }
+    }
+
+    // 4. NATIVE PO IMAGE / PDF / DOCUMENT ANALYZER & DETERMINISTIC CALCULATOR VALIDATION
+    let poReport: PoValidationReport | null = null;
+    if (hasAttachments && !controller.signal.aborted) {
+      setLiveStreamStatus({
+        phase: 'analyzing_po',
+        model: 'gemini-2.5-flash',
+        message: 'Mengekstrak & memvalidasi harga PO ke kalkulator...',
+      });
+      try {
+        const pdfFile = (userMsg.files || []).find(
+          (f) => f.ext === 'pdf' && Boolean(f.base64Data)
+        );
+        const combinedDocText = (userMsg.files || [])
+          .map((f) => f.textContent || '')
+          .filter(Boolean)
+          .join('\n\n');
+        const primarySourceName =
+          userMsg.files?.[0]?.name || userMsg.images?.[0]?.name || 'Dokumen PO';
+
+        poReport = await analyzePoAttachments({
+          images: userMsg.images?.map((img) => ({
+            mimeType: img.mimeType,
+            data: img.data,
+            name: img.name,
+          })),
+          pdfBase64: pdfFile?.base64Data,
+          documentText: combinedDocText || undefined,
+          sourceFileName: primarySourceName,
+          userNote: userMsg.content,
+          customers,
+          selectedCustomerId,
+          fallbackMarginPercent: activeCalculation.input.marginPercent,
+          defaultFlute: activeCalculation.input.flute,
+          signal: controller.signal,
+        });
+
+        if (poReport && poReport.items.length > 0) {
+          onUpdateThread((t) => ({
+            ...t,
+            messages: t.messages.map((m) =>
+              m.id === assistantSlotId ? { ...m, poValidation: poReport! } : m
+            ),
+          }));
+        }
+      } catch {
+        // Continue to standard streaming response if PO analyzer errors
+      }
+    }
+
+    if (controller.signal.aborted) {
+      setIsStreaming(false);
+      setLiveStreamStatus(null);
+      return;
+    }
+
+    // 5. SMART CONTEXT ROUTER (MINI-RAG) + DETERMINISTIC PRE-CALCULATION + PO REPORT GROUNDING
+    const baseDynamicContext = buildSmartRagAndPreCalcContext(
+      userMsg.content,
+      customers,
+      selectedCustomerId,
+      activeCalculation.input,
+      queryIntent
+    );
+    const poGroundingBlock = poReport ? formatPoReportForAiPrompt(poReport) : '';
+    const smartDynamicContext = [baseDynamicContext, poGroundingBlock]
+      .filter(Boolean)
+      .join('\n\n');
+
+    setLiveStreamStatus({
+      phase: 'connecting',
+      model: targetModelObj.id,
+      message: `Menghubungkan ke ${targetModelObj.id}...`,
+    });
 
     let targetText = '';
     let displayedText = '';
@@ -1086,6 +1327,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
         rafId = requestAnimationFrame(tickSmoothStream);
       } else if (networkStreamDone) {
         setIsStreaming(false);
+        setLiveStreamStatus(null);
         triggerHaptic('success');
         onUpdateThread((t) => ({
           ...t,
@@ -1153,11 +1395,16 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
         customerDatabaseSnapshot: smartDynamicContext,
         useSearchGrounding,
         useDeepReasoning,
+        autoFallback: serverConfig.autoFallback !== false,
+        intent: queryIntent,
+        rollingSummary: activeRollingSummary || undefined,
       },
       controller.signal,
       {
+        onStatus: (statusEvent) => {
+          setLiveStreamStatus(statusEvent);
+        },
         onModelSwitched: (_fromModel, toModel) => {
-          // Automatically switch active model in UI and update message badge
           setSelectedModelId(toModel);
           onUpdateThread((t) => ({
             ...t,
@@ -1176,8 +1423,12 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
           if (textDelta) targetText += textDelta;
           if (reasoningDelta) accumulatedReasoning += reasoningDelta;
 
-          // Immediately render the first incoming chunk so UI responds in <1s
           if (wasEmpty && targetText.length > 0) {
+            setLiveStreamStatus((prev) => ({
+              phase: 'streaming',
+              model: prev?.model || targetModelObj.id,
+              message: `Menulis jawaban (${prev?.model || targetModelObj.id})...`,
+            }));
             displayedText = targetText.slice(0, Math.min(48, targetText.length));
             onUpdateThread((t) => ({
               ...t,
@@ -1206,6 +1457,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
           if (controller.signal.aborted || targetText.length === 0) {
             if (rafId !== null) cancelAnimationFrame(rafId);
             setIsStreaming(false);
+            setLiveStreamStatus(null);
             onUpdateThread((t) => ({
               ...t,
               messages: t.messages.map((m) =>
@@ -1215,7 +1467,9 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                       content:
                         displayedText ||
                         targetText ||
-                        'Maaf, server sedang antrean penuh. Silakan kirim ulang pesan Anda.',
+                        (poReport
+                          ? 'Hasil validasi PO sudah ditampilkan pada kartu di atas.'
+                          : 'Maaf, server sedang antrean penuh. Silakan kirim ulang pesan Anda.'),
                       isStreaming: false,
                     }
                   : m
@@ -1226,6 +1480,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
             setTimeout(() => {
               if (rafId !== null) cancelAnimationFrame(rafId);
               setIsStreaming(false);
+              setLiveStreamStatus(null);
               onUpdateThread((t) => ({
                 ...t,
                 messages: t.messages.map((m) =>
@@ -1249,6 +1504,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
           streamHasError = true;
           if (rafId !== null) cancelAnimationFrame(rafId);
           setIsStreaming(false);
+          setLiveStreamStatus(null);
           if (err.isRateLimit) {
             setRateLimitBanner({
               active: true,
@@ -1260,6 +1516,14 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
             ? `Batas kuota RPM pada model **${
                 err.model || targetModelObj.id
               }** tercapai (HTTP 429). Silakan tunggu 30–60 detik atau klik tombol **Beralih ke Flash-Lite** di bawah untuk melanjutkan secara instan.`
+            : err.isTimeout
+            ? `Model **${
+                err.model || targetModelObj.id
+              }** melewati batas tunggu 13 detik (TTFT timeout). ${
+                poReport
+                  ? 'Namun hasil validasi PO deterministik sudah siap di kartu atas.'
+                  : 'Silakan kirim ulang atau aktifkan Auto-Fallback Cerdas di menu model.'
+              }`
             : `Gagal memproses permintaan: ${err.message}`;
 
           onUpdateThread((t) => ({
@@ -1270,7 +1534,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     ...m,
                     content: friendlyMessage,
                     isStreaming: false,
-                    isError: true,
+                    isError: !poReport,
                   }
                 : m
             ),
@@ -1283,6 +1547,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
   const handleStopStream = () => {
     abortControllerRef.current?.abort();
     setIsStreaming(false);
+    setLiveStreamStatus(null);
   };
 
   const handleSwitchToFlashLite = () => {
@@ -1523,17 +1788,43 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                       ))}
                     </div>
 
-                    {/* Header Row: DAFTAR MODEL TERSEDIA + Pindai & Atur Server */}
-                    <div className="flex items-center justify-between px-1 pb-1.5 text-[10px] font-display font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                    {/* Header Row: DAFTAR MODEL + Refresh Live / Pindai */}
+                    <div className="flex items-center justify-between px-1 pb-1.5 text-[10px] font-display font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
                       <div className="flex items-center gap-1.5">
-                        <span>Daftar Model:</span>
+                        <span>DAFTAR MODEL:</span>
+                        {providerTab === 'gemini' && (
+                          <span className="px-1.5 py-0.5 rounded-xs bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 font-mono text-[9.5px] lowercase font-semibold">
+                            gemini
+                          </span>
+                        )}
                         {providerTab === 'local' && serverConfig.lastServerType && (
-                          <span className="px-1.5 py-0.2 rounded-xs bg-emerald-600/10 text-emerald-600 dark:text-emerald-400 font-mono text-[9px] lowercase font-normal">
+                          <span className="px-1.5 py-0.5 rounded-xs bg-emerald-600/10 text-emerald-600 dark:text-emerald-400 font-mono text-[9px] lowercase font-normal">
                             {serverConfig.lastServerType}
                           </span>
                         )}
                       </div>
                       <div className="flex items-center gap-2">
+                        {providerTab === 'gemini' && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRefreshGeminiModels();
+                            }}
+                            disabled={isRefreshingGeminiModels}
+                            title="Muat daftar model Gemini terbaru langsung dari API"
+                            className="font-sans font-semibold normal-case tracking-normal text-neutral-600 dark:text-neutral-300 hover:text-[#C65D3B] flex items-center gap-1 cursor-pointer"
+                          >
+                            <RefreshCw
+                              className={`w-3 h-3 ${
+                                isRefreshingGeminiModels ? 'animate-spin text-[#C65D3B]' : ''
+                              }`}
+                            />
+                            <span>
+                              {isRefreshingGeminiModels ? 'Memuat...' : 'Refresh Live'}
+                            </span>
+                          </button>
+                        )}
                         {providerTab === 'local' && (
                           <button
                             type="button"
@@ -1553,16 +1844,18 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                             <span>{isDetectingModels ? 'Memindai...' : 'Pindai'}</span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModelPopoverOpen(false);
-                            setServerModalOpen(true);
-                          }}
-                          className="font-sans font-semibold normal-case tracking-normal text-[#C65D3B] hover:underline cursor-pointer"
-                        >
-                          Atur Server
-                        </button>
+                        {providerTab !== 'gemini' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModelPopoverOpen(false);
+                              setServerModalOpen(true);
+                            }}
+                            className="font-sans font-semibold normal-case tracking-normal text-[#C65D3B] hover:underline cursor-pointer"
+                          >
+                            Atur Server
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1586,6 +1879,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                             const isSelected = m.id === selectedModelId;
                             const isLoadingThis =
                               isLoadingLocalModel && loadingLocalModelId === m.id;
+                            const isGeminiTab = m.provider === 'gemini';
                             return (
                               <button
                                 key={m.id}
@@ -1596,7 +1890,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                                 }}
                                 className={`w-full text-left px-2.5 py-2 rounded-xs transition-colors flex items-center justify-between gap-2 cursor-pointer ${
                                   isSelected
-                                    ? 'bg-[#C65D3B]/12 border border-[#C65D3B]/35'
+                                    ? 'bg-[#C65D3B]/10 border border-[#C65D3B]/35'
                                     : 'hover:bg-black/5 dark:hover:bg-white/5 border border-transparent'
                                 }`}
                               >
@@ -1612,13 +1906,16 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                                       {m.name}
                                     </span>
                                     <span
-                                      className={`px-1.5 py-0.5 rounded-xs text-[9px] font-mono font-semibold shrink-0 ${
-                                        m.isLoaded
-                                          ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-400'
+                                      className={`px-1.5 py-0.5 rounded-xs text-[9.5px] font-sans font-semibold shrink-0 inline-flex items-center gap-1 ${
+                                        isGeminiTab || m.isLoaded
+                                          ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
                                           : 'bg-[#C65D3B]/12 text-[#C65D3B]'
                                       }`}
                                     >
-                                      {isLoadingThis ? 'Memuat ke VRAM...' : m.badge}
+                                      {isGeminiTab && (
+                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                      )}
+                                      <span>{isLoadingThis ? 'Memuat ke VRAM...' : m.badge}</span>
                                     </span>
                                   </div>
                                 </div>
@@ -1632,6 +1929,46 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                           })
                       )}
                     </div>
+
+                    {/* Auto-Fallback Cerdas Footer Toggle (Gemini tab) */}
+                    {providerTab === 'gemini' && (
+                      <div className="mt-2 pt-2 border-t border-black/8 dark:border-white/10 px-1 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-[#1C1B1A] dark:text-[#F2EFE9]">
+                            Auto-Fallback Cerdas
+                          </div>
+                          <div className="text-[9.5px] text-neutral-500 dark:text-neutral-400">
+                            Otomatis pindah ke model tersedia jika limit/timeout (13d)
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={serverConfig.autoFallback !== false}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            triggerHaptic('light');
+                            setServerConfig((prev) => ({
+                              ...prev,
+                              autoFallback: prev.autoFallback === false,
+                            }));
+                          }}
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                            serverConfig.autoFallback !== false
+                              ? 'bg-[#C65D3B]'
+                              : 'bg-neutral-300 dark:bg-neutral-700'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                              serverConfig.autoFallback !== false
+                                ? 'translate-x-4.5'
+                                : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </>
               )}
@@ -1671,6 +2008,18 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
           onScroll={handleMessagesScroll}
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar p-3 sm:p-4 space-y-3 relative"
         >
+          {activeThread.rollingSummary && activeThread.messages.length > 0 && (
+            <details className="rounded-md border border-black/8 dark:border-white/10 bg-[#F7F5F2] dark:bg-[#1E1C1A] px-2.5 py-1.5 text-[10.5px] text-neutral-600 dark:text-neutral-300">
+              <summary className="cursor-pointer font-mono flex items-center justify-between gap-2 select-none">
+                <span>
+                  Memori ringkas aktif · {activeThread.summarizedCount || 0} pesan lama diringkas (maks 10 pesan terakhir penuh)
+                </span>
+              </summary>
+              <div className="mt-1.5 pt-1.5 border-t border-black/6 dark:border-white/8 whitespace-pre-wrap text-[11px] leading-relaxed">
+                {activeThread.rollingSummary}
+              </div>
+            </details>
+          )}
           {activeThread.messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-2 py-8">
               <div className="text-xs font-display font-bold text-[#1C1B1A] dark:text-[#F2EFE9]">
@@ -1775,11 +2124,31 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                       </details>
                     )}
 
+                    {!isUser && msg.poValidation && (
+                      <PoValidationCard
+                        report={msg.poValidation}
+                        onApplyItemToCalculator={onApplySpecToCalculator}
+                        onApplyAllToBatch={onApplyPoToBatch}
+                      />
+                    )}
+
                     <RichMessageContent
                       content={msg.content}
                       isStreaming={msg.isStreaming}
                       isUser={isUser}
                       userPromptText={prevUserPrompt}
+                      streamingStatus={
+                        msg.isStreaming && isStreaming
+                          ? {
+                              ...(liveStreamStatus || {
+                                phase: 'connecting',
+                                model: msg.modelUsed || activeModelObj.id,
+                                message: `Menghubungkan ke ${msg.modelUsed || activeModelObj.id}...`,
+                              }),
+                              elapsedSec: streamElapsedSec,
+                            }
+                          : null
+                      }
                     />
 
                     {/* 5. DIRECT CALCULATOR ACTION CHIPS (Interactive AI Actions - 100% Synced) */}
@@ -2135,6 +2504,14 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
             onChange={handleAttachmentUpload}
             className="hidden"
           />
+          <input
+            ref={poScanInputRef}
+            type="file"
+            multiple
+            accept="image/*,.pdf,.xlsx,.xls,.docx,.doc,.csv,.txt"
+            onChange={handleScanPoFileChange}
+            className="hidden"
+          />
 
           <div className="flex items-end gap-1.5">
             {/* Plus / Multimodal & Tools Popover Trigger */}
@@ -2145,7 +2522,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                   triggerHaptic('light');
                   setPlusMenuOpen(!plusMenuOpen);
                 }}
-                title="Tambah foto, kamera, file, atau fitur AI"
+                title="Tambah foto, scan PO, kamera, file, atau fitur AI"
                 className={`h-8 w-8 rounded-xs border flex items-center justify-center transition-colors cursor-pointer ${
                   plusMenuOpen
                     ? 'bg-[#C65D3B] border-[#C65D3B] text-white'
@@ -2159,7 +2536,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                 />
               </button>
 
-              {/* Floating Multimodal & Capabilities Menu (Matching Reference Screenshot) */}
+              {/* Floating Multimodal & Capabilities Menu */}
               {plusMenuOpen && (
                 <>
                   <div
@@ -2167,6 +2544,28 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                     onClick={() => setPlusMenuOpen(false)}
                   />
                   <div className="absolute bottom-full left-0 mb-2.5 w-72 sm:w-80 z-50 rounded-2xl bg-[#FFFFFF] dark:bg-[#1E1D1B] border border-black/10 dark:border-white/12 shadow-2xl p-2 space-y-1 text-left">
+                    {/* 0. Scan & Validasi PO Otomatis */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        poScanInputRef.current?.click();
+                      }}
+                      className="w-full p-2 rounded-xl bg-[#C65D3B]/8 hover:bg-[#C65D3B]/15 border border-[#C65D3B]/25 transition-colors flex items-center gap-3 text-left cursor-pointer"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-[#C65D3B] text-white flex items-center justify-center shrink-0">
+                        <ScanLine className="w-4.5 h-4.5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[12.5px] font-display font-bold text-[#1C1B1A] dark:text-[#F2EFE9]">
+                          Scan & Validasi PO (Foto / PDF)
+                        </div>
+                        <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                          Ekstrak spek & terapkan ke Kalkulator otomatis
+                        </div>
+                      </div>
+                    </button>
+
                     {/* 1. Add photos & files */}
                     <div className="rounded-xl hover:bg-black/[0.04] dark:hover:bg-white/[0.05] transition-colors p-2">
                       <button
@@ -2370,6 +2769,17 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                 </>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => poScanInputRef.current?.click()}
+              disabled={isStreaming}
+              title="Scan Foto/PDF PO & Validasi Harga ke Kalkulator"
+              className="h-8 px-2 rounded-xs border bg-white dark:bg-[#161311] border-black/10 dark:border-white/10 text-[#C65D3B] hover:border-[#C65D3B] hover:bg-[#C65D3B]/8 flex items-center gap-1 text-[10px] font-semibold cursor-pointer shrink-0 disabled:opacity-50"
+            >
+              <ScanLine className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Scan PO</span>
+            </button>
 
             <button
               type="button"
@@ -2860,7 +3270,7 @@ export const AIChatWorkspace: React.FC<AIChatWorkspaceProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                  Terhubung ke environment server (<code className="font-mono text-[#C65D3B]">GEMINI_API_KEY</code>) dengan rantai <strong>Auto-Fallback 6 Model Paling Stabil</strong> (<code className="font-mono">2.5-flash</code> → <code className="font-mono">2.5-flash-lite</code> → <code className="font-mono">flash-latest</code> → <code className="font-mono">2.5-pro</code>).
+                  Terhubung aman via server (<code className="font-mono text-[#C65D3B]">GEMINI_API_KEY</code>) dengan proteksi <strong>TTFT Timeout 13 detik per model</strong> dan rantai <strong>Auto-Fallback Cerdas</strong> (<code className="font-mono">gemini-2.5-flash</code> → <code className="font-mono">gemini-2.5-flash-lite</code> → <code className="font-mono">gemini-4-hydrogen</code>).
                 </p>
                 <div className="text-[10.5px] font-mono text-neutral-400 pt-1 border-t border-black/6 dark:border-white/8 flex items-center justify-between">
                   <span>Model Aktif: <strong className="text-[#C65D3B]">{activeModelObj.name}</strong></span>

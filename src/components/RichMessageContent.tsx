@@ -7,6 +7,12 @@ interface RichMessageContentProps {
   isStreaming?: boolean;
   isUser?: boolean;
   userPromptText?: string;
+  streamingStatus?: {
+    phase: string;
+    model: string;
+    message: string;
+    elapsedSec?: number;
+  } | null;
 }
 
 interface ChartDataPoint {
@@ -694,14 +700,64 @@ export const RichMessageContent: React.FC<RichMessageContentProps> = ({
   isStreaming = false,
   isUser = false,
   userPromptText = '',
+  streamingStatus = null,
 }) => {
   const [copiedBlockIdx, setCopiedBlockIdx] = useState<number | null>(null);
 
   if (!content && isStreaming) {
+    const elapsed = streamingStatus?.elapsedSec ?? 0;
+    const progressPct = Math.min(96, Math.max(8, (elapsed / 13) * 100));
+    const phaseLabel =
+      streamingStatus?.message ||
+      (streamingStatus?.model
+        ? `Menghubungkan ke ${streamingStatus.model}...`
+        : 'Menyiapkan respons...');
+    const activeModelLabel = streamingStatus?.model || 'gemini-2.5-flash';
+    const isSwitching = streamingStatus?.phase === 'switching';
+    const isAnalyzingPo = streamingStatus?.phase === 'analyzing_po';
+
     return (
-      <div className="inline-flex items-center gap-1.5 text-xs text-neutral-400 font-mono py-1">
-        <span className="inline-block w-2 h-3.5 bg-[#C65D3B] animate-pulse" />
-        <span>Menghasilkan respons...</span>
+      <div className="my-1 p-3 rounded-md bg-[#FAF8F5] dark:bg-[#1D1B19] border border-black/10 dark:border-white/10 space-y-2 max-w-md">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-2 h-2 rounded-xs shrink-0 animate-pulse ${
+                isSwitching
+                  ? 'bg-amber-600'
+                  : isAnalyzingPo
+                  ? 'bg-emerald-600'
+                  : 'bg-[#C65D3B]'
+              }`}
+            />
+            <span className="font-medium text-[#1C1B1A] dark:text-[#F2EFE9] truncate">
+              {phaseLabel}
+            </span>
+          </div>
+          <span className="font-mono text-[10px] text-neutral-400 tabular-nums shrink-0">
+            {elapsed.toFixed(1)}s
+          </span>
+        </div>
+
+        {/* Slim live progress bar tracking 13s TTFT budget */}
+        <div className="h-1 w-full rounded-xs bg-black/8 dark:bg-white/10 overflow-hidden">
+          <div
+            className={`h-full transition-all duration-200 ease-out ${
+              isSwitching
+                ? 'bg-amber-600'
+                : isAnalyzingPo
+                ? 'bg-emerald-600'
+                : 'bg-[#C65D3B]'
+            }`}
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 text-[9.5px] font-mono text-neutral-500">
+          <span className="truncate">{activeModelLabel}</span>
+          <span className="shrink-0">
+            {isAnalyzingPo ? 'Vision + Engine Validasi' : 'Batas TTFT 13s · Live Stream'}
+          </span>
+        </div>
       </div>
     );
   }
@@ -936,6 +992,17 @@ export const RichMessageContent: React.FC<RichMessageContentProps> = ({
 
   return (
     <div className="universal-chat-typography space-y-2 w-full">
+      {isStreaming && content && streamingStatus && (
+        <div className="inline-flex items-center gap-2 px-2 py-0.5 rounded-xs bg-[#F3F1ED] dark:bg-[#22201E] border border-black/8 dark:border-white/10 text-[10px] font-mono text-neutral-500 mb-1">
+          <span className="w-1.5 h-1.5 rounded-xs bg-[#C65D3B] animate-pulse shrink-0" />
+          <span className="truncate max-w-[180px]">{streamingStatus.model}</span>
+          {typeof streamingStatus.elapsedSec === 'number' && (
+            <span className="tabular-nums text-neutral-400">
+              {streamingStatus.elapsedSec.toFixed(1)}s
+            </span>
+          )}
+        </div>
+      )}
       {topBlocks.map((block, bIdx) => {
         const isLast = bIdx === topBlocks.length - 1;
 

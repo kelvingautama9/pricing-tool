@@ -430,27 +430,100 @@ function formatDeterministicCalcLine(
   return `${prefixLabel}: Spek=${res.inputSubstanceString} (${res.input.flute}) | Acuan=#${res.baseRowNo} ${res.mappedReferenceSubstance} (${formatRupiah(res.basePrice)}) | VBase=${formatRupiah(res.virtualBase)} (+Upgrade Rp ${res.totalNominalUpgrade}) | ${modFormula} => HARGA/M²=${formatRupiah(res.hargaBersihPerM2)} (mentah ${res.hargaFinalMentah.toFixed(2)})${dimPart}${moqPart}${weightPart}`;
 }
 
+export type QueryIntent = 'chitchat' | 'pricing' | 'multi_item' | 'customer_db' | 'po_document';
+
+/**
+ * Lightweight, zero-latency intent classifier to avoid injecting 2,000+ pricing tokens
+ * on simple chitchat (e.g. "Bisa bahasa jepang?", "Halo", "Terima kasih").
+ */
+export function classifyQueryIntent(
+  query: string,
+  customers: CustomerDiscountItem[],
+  hasAttachments = false
+): QueryIntent {
+  if (hasAttachments) return 'po_document';
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return 'chitchat';
+
+  // Multi-item / batch / PO / order keywords
+  if (
+    /\b(multi[\s-]?item|batch|daftar\s+item|semua\s+item|tabel\s+item|purchase\s+order|\bpo\b|invoice|faktur|total\s+order|grand\s+total|total\s+tonase)\b/i.test(
+      q
+    )
+  ) {
+    return 'multi_item';
+  }
+
+  // Customer database / tier keywords or direct customer name match
+  if (
+    /\b(customer|klien|pelanggan|tier\s*[1-4]?|daftar\s+pt|semua\s+pt|103\s+customer|diskon\s+pt|diskon\s+cv)\b/i.test(
+      q
+    )
+  ) {
+    return 'customer_db';
+  }
+
+  // Direct pricing, substance, flute, dimension, MOQ, weight, or calculator intent
+  if (
+    /\b([mk]\d{3}|b\/?f|c\/?f|e\/?f|cb\/?f|b-flute|c-flute|e-flute|single\s*wall|double\s*wall|flute|harga|price|pricelist|kalkulator|spek|spec|substance|downgrade|upgrade|lightweight|modifier|margin|diskon|disc|moq|tonase|berat|gramatur|gsm|pcs|sheet|karton|box|penawaran|quotation|whatsapp|\bwa\b|hitung|ukuran|dimensi|lebar|panjang|afval|deckle|out\b|m2|m²|rp\/kg|rupiah|acuan|master\s+tabel|aktif|saat\s+ini|rekomendasi|hemat)\b/i.test(
+      q
+    ) ||
+    /\b\d{3,4}\s*[x×*]\s*\d{3,4}\b/i.test(q) ||
+    /[+-]\s*\d+(?:[.,]\d+)?\s*%/.test(q)
+  ) {
+    return 'pricing';
+  }
+
+  // Check if query mentions a known customer company token (>= 4 chars)
+  const qTokens = q
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4);
+  if (
+    qTokens.length > 0 &&
+    customers.some((c) => {
+      const cLow = c.name.toLowerCase();
+      return qTokens.some((tok) => cLow.includes(tok));
+    })
+  ) {
+    return 'customer_db';
+  }
+
+  return 'chitchat';
+}
+
 /**
  * Build Smart Mini-RAG + Deterministic Pre-Calculation Context for the latest user query
- * Token-optimized: Only injects full tables when requested, always injects exact deterministic math for Calculator & Multi-Item.
+ * Token-optimized: Skips heavy pricing dumps on chitchat, includes Multi-Item only when needed,
+ * and always injects exact deterministic math for pricing queries.
  */
 export function buildSmartRagAndPreCalcContext(
   userQuery: string,
   customers: CustomerDiscountItem[],
   selectedCustomerId: string | null,
-  activeCalculationInput: PricingInput
+  activeCalculationInput: PricingInput,
+  explicitIntent?: QueryIntent
 ): string {
   const q = (userQuery || '').trim();
   const qLower = q.toLowerCase();
+  const intent = explicitIntent || classifyQueryIntent(q, customers, false);
+
+  // Lazy context injection: zero pricing/database overhead for general chitchat
+  if (intent === 'chitchat') {
+    return '';
+  }
 
   const activeCust = customers.find((c) => c.id === selectedCustomerId) || null;
-  const batchItems = readStoredBatchItems();
+  const includeBatchSnapshot = intent === 'multi_item' || intent === 'po_document';
+  const batchItems = includeBatchSnapshot ? readStoredBatchItems() : [];
   const isCustomBatchDiscountMode =
+    includeBatchSnapshot &&
     typeof window !== 'undefined' &&
     localStorage.getItem('mypak_batch_discount_mode_v1') === 'custom';
 
-  // 1. Pre-calculate ALL active Multi-Item rows with exact synced customer/margin logic
-  const batchPreCalcLines: string[] = batchItems.map((item, idx) => {
+  // 1. Pre-calculate Multi-Item rows ONLY when user asks about multi-item/batch/PO
+  const batchPreCalcLines: string[] = includeBatchSnapshot
+    ? batchItems.map((item, idx) => {
     const resolved = isCustomBatchDiscountMode
       ? {
           effectiveMarginPercent: typeof item.marginPercent === 'number' ? item.marginPercent : 0,
@@ -487,7 +560,8 @@ export function buildSmartRagAndPreCalcContext(
     });
 
     return formatDeterministicCalcLine(`Multi-Item #${idx + 1} "${item.name}"`, res);
-  });
+  })
+    : [];
 
   // 2. Check if user is asking for ALL customers or specific customer/tier
   const asksAllCustomers =
@@ -752,14 +826,20 @@ export function buildSmartRagAndPreCalcContext(
       ).join('; ')}`
     : '';
 
-  return `[DETERMINISTIC PRE-CALC — KALKULATOR UTAMA & QUERY (100% ANGKA EKSAK, SALIN LANGSUNG TANPA HITUNG ULANG)]
-${deterministicPreCalcLines.join('\n')}
+  const sections: string[] = [];
+  if (deterministicPreCalcLines.length > 0) {
+    sections.push(
+      `[DETERMINISTIC PRE-CALC — ANGKA EKSAK SISTEM, SALIN LANGSUNG]\n${deterministicPreCalcLines.join('\n')}`
+    );
+  }
+  if (batchPreCalcLines.length > 0) {
+    sections.push(
+      `[MULTI-ITEM TABLE SNAPSHOT]\n${batchPreCalcLines.join('\n')}`
+    );
+  }
+  sections.push(`[KONTEKS DISKON & CUSTOMER]\n${customerRagBlock}${masterTableSection}`);
 
-[MULTI-ITEM TABLE SNAPSHOT — 100% SINKRON DENGAN KALKULATOR UTAMA]
-${batchPreCalcLines.join('\n')}
-
-[KONTEKS DISKON & CUSTOMER]
-${customerRagBlock}${masterTableSection}`;
+  return sections.join('\n\n');
 }
 
 /**
@@ -873,20 +953,29 @@ export function buildUniversalSystemInstruction(
   basePrompt: string,
   rolePrompt?: string,
   activeCalculatorSnapshot?: string,
-  customerDatabaseSnapshot?: string
+  customerDatabaseSnapshot?: string,
+  intent?: QueryIntent,
+  rollingSummary?: string
 ): string {
-  const groundingEnvelope = `[RUNTIME GROUNDING & DETERMINISTIC ENGINE]
-Kalkulator Utama Aktif: ${activeCalculatorSnapshot || 'Standar'}
-${customerDatabaseSnapshot ? `${customerDatabaseSnapshot}\n` : ''}
-[ATURAN AKURASI 100% & EFISIENSI JAWABAN (CRITICAL)]
-1. **100% IDENTIK TANPA SELISIH 1 RUPIAH:** Semua angka Harga/M², Harga/Pcs, Modifier (%), MOQ, GSM (C-Flute=1.43, B-Flute=1.35, E-Flute=1.25), Berat/Pcs, dan Rp/Kg sudah dihitung di blok \`[DETERMINISTIC PRE-CALC]\` dan \`[MULTI-ITEM TABLE SNAPSHOT]\`. WAJIB salin angka tersebut secara langsung! DILARANG menghitung manual dengan asumsi sendiri.
-2. **TRANSPARANSI MODIFIER:** Saat menjelaskan Modifier (%), sebutkan komponen eksaknya sesuai data pre-calc: \`Total Modifier = Diskon/Margin (%) + Multiplier 275/EF (+2% jika ada K275/E-Flute pada mode Manual, atau 0% jika Override Kolom 275/EF Customer aktif) - Downgrade (%)\`. Jangan pernah mengarang alasan fiktif seperti "kebijakan margin terkalibrasi".
-3. **JAWABAN TO-THE-POINT & HEMAT TOKEN:**
-   - Langsung ke poin inti tanpa kalimat pembuka/penutup basa-basi.
-   - Gunakan bullet points padat dan jelas (maksimal 4–6 baris untuk rincian 1 item).
-   - Jangan gunakan tabel Markdown kecuali diminta eksplisit oleh user atau untuk membandingkan 5+ item.
+  const memoryBlock = rollingSummary?.trim()
+    ? `\n\n[RINGKASAN MEMORI PERCAKAPAN SEBELUMNYA]\n${rollingSummary.trim()}`
+    : '';
 
-[ROLE SPECIFICATION]
+  // Ultra-lean prompt for general chitchat (~130 tokens instead of 2,800+ tokens)
+  if (intent === 'chitchat' && !customerDatabaseSnapshot?.trim()) {
+    return `Anda adalah BlackEYE AI, asisten pintar MYPAK Sheet Pricing Calculator.
+Jawab pertanyaan umum pengguna secara langsung, ramah, ringkas, dan akurat sesuai bahasa yang diminta. Jika pengguna bertanya tentang kalkulasi harga karton sheet atau PO nanti, beri tahu bahwa Anda siap membantu menghitungnya.${memoryBlock}`.trim();
+  }
+
+  const groundingEnvelope = `[RUNTIME GROUNDING — MYPAK DETERMINISTIC ENGINE]
+Kalkulator Aktif: ${activeCalculatorSnapshot || 'Standar'}
+${customerDatabaseSnapshot ? `${customerDatabaseSnapshot}\n` : ''}${memoryBlock ? `${memoryBlock}\n` : ''}
+[ATURAN AKURASI & EFISIENSI]
+1. 100% SALIN ANGKA EKSAK dari blok [DETERMINISTIC PRE-CALC], [HASIL ANALISIS & VALIDASI PO DETERMINISTIK], atau [MULTI-ITEM TABLE SNAPSHOT]. DILARANG menghitung ulang manual atau menebak angka.
+2. Transparansi Lightweight/Modifier: sebutkan komponen eksaknya (Diskon/Margin + Multiplier 275/EF - Downgrade).
+3. Ringkas, to-the-point, tanpa basa-basi (bullet 4–6 baris untuk 1 item; tabel hanya jika diminta atau >=5 item).
+
+[ROLE]
 ${rolePrompt || basePrompt}`.trim();
 
   return groundingEnvelope;

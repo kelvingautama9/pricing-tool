@@ -901,6 +901,10 @@ export default function App() {
                     setSheetLengthStr(String(spec.sheetLengthMm));
                     setSheetWidthStr(String(spec.sheetWidthMm));
                   }
+                  if (spec.quantityPcs && spec.quantityPcs > 0) {
+                    setShowSheetConverter(true);
+                    setQuantityStr(String(spec.quantityPcs));
+                  }
                   if (custId !== undefined) {
                     setSelectedCustomerId(custId);
                   }
@@ -908,6 +912,17 @@ export default function App() {
                     setQuoteTitle(title);
                   }
                   setActiveTab('calculator');
+                }}
+                onApplyPoToBatch={(items, custId) => {
+                  try {
+                    localStorage.setItem('mypak_batch_items_v2', JSON.stringify(items));
+                  } catch {
+                    // Ignore storage error
+                  }
+                  if (custId !== undefined && custId !== null) {
+                    setSelectedCustomerId(custId);
+                  }
+                  setActiveTab('batch');
                 }}
               />
             ) : activeTab === 'batch' ? (

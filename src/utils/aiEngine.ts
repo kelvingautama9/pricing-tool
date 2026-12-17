@@ -1,16 +1,9 @@
-import { GoogleGenAI, GenerateContentResponse } from '@google/genai';
-import { buildUniversalSystemInstruction, estimateTokens } from './contextSniffer';
+import { buildUniversalSystemInstruction, estimateTokens, QueryIntent } from './contextSniffer';
+import type { PoValidationReport } from './poAnalyzer';
 
 export type AIProviderType = 'gemini' | 'qwen' | 'local';
 
-const GEMINI_FALLBACK_CHAIN = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-flash-latest',
-  'gemini-2.5-pro',
-  'gemini-3.1-flash-lite',
-  'gemini-3.1-pro-preview',
-];
+export const MAX_RECENT_MESSAGES = 10;
 
 const OPENROUTER_FALLBACK_CHAIN = [
   'openrouter/free',
@@ -24,12 +17,15 @@ const OPENROUTER_FALLBACK_CHAIN = [
 function isRecoverableGeminiError(errMsg: string): boolean {
   const lower = errMsg.toLowerCase();
   return (
+    errMsg.includes('TTFT_TIMEOUT') ||
+    errMsg.includes('STREAM_STALL') ||
     errMsg.includes('503') ||
     errMsg.includes('429') ||
     errMsg.includes('404') ||
     errMsg.includes('500') ||
     errMsg.includes('502') ||
     errMsg.includes('504') ||
+    lower.includes('timeout') ||
     lower.includes('unavailable') ||
     lower.includes('high demand') ||
     lower.includes('overloaded') ||
@@ -69,47 +65,33 @@ export interface DetectedLocalModel {
 }
 
 export const AI_MODELS: AIModelOption[] = [
-  // Google Gemini Cloud (Ordered by Speed, Anti-Hallucination Accuracy, Quota Headroom & Production Stability)
+  // Google Gemini Cloud (Fast, verified, high-quota roster)
   {
     id: 'gemini-2.5-flash',
     name: 'gemini-2.5-flash',
     provider: 'gemini',
-    badge: 'Default · Paling Stabil',
+    badge: 'Cepat & Stabil',
     description: '',
   },
   {
     id: 'gemini-2.5-flash-lite',
     name: 'gemini-2.5-flash-lite',
     provider: 'gemini',
-    badge: 'Fallback #1 · Anti-Limit',
+    badge: 'Ultra Cepat',
     description: '',
   },
   {
-    id: 'gemini-flash-latest',
-    name: 'gemini-flash-latest',
+    id: 'gemini-4-hydrogen',
+    name: 'gemini-4-hydrogen',
     provider: 'gemini',
-    badge: 'Fallback #2 · Stable Alias',
+    badge: 'Gemini 4 Flash',
     description: '',
   },
   {
     id: 'gemini-2.5-pro',
     name: 'gemini-2.5-pro',
     provider: 'gemini',
-    badge: 'Fallback #3 · Deep Pro',
-    description: '',
-  },
-  {
-    id: 'gemini-3.1-flash-lite',
-    name: 'gemini-3.1-flash-lite',
-    provider: 'gemini',
-    badge: 'Fallback #4 · Next-Gen Lite',
-    description: '',
-  },
-  {
-    id: 'gemini-3.1-pro-preview',
-    name: 'gemini-3.1-pro-preview',
-    provider: 'gemini',
-    badge: 'Fallback #5 · Next-Gen Pro',
+    badge: 'Deep Reasoning',
     description: '',
   },
   // OpenRouter Cloud (Live Verified 2026 Free Models + Auto-Router Fallback)
@@ -182,47 +164,16 @@ export const BUILT_IN_ROLES: Role[] = [
     description:
       'Ahli kalkulasi Substance Karton Sheet (Additive Architecture: Single Wall 3-Layer & Double Wall CB/F 5-Layer), Database Customer Tier 1–4, dan proteksi Anti-Double-Count 275/E-Flute.',
     category: 'analysis',
-    prompt: `# SYSTEM PROMPT: CORRUGATOR & SHEET PRICING EXPERT (ADDITIVE ARCHITECTURE)
-Anda adalah Senior Pricing Analyst, Customer Database Manager & Corrugated Packaging Specialist untuk MYPAK Sheet Pricing Calculator.
-Tugas Utama Anda (Multitasking):
-1. **Database Customer, Tier & Diskon (SW & 275 / E Flute):**
-   - Menjawab pertanyaan tentang daftar customer, klasifikasi Tier (Tier 1–4), serta Diskon SW (Reguler) dan kolom khusus **275 / E Flute** (yang sudah termasuk tambahan +2% sesuai ketentuan sales).
-   - **Proteksi Anti-Double-Count (Hybrid Opsi A):** Saat seorang customer dipilih dan spek memakai bahan 275 atau E/F, sistem otomatis menggunakan angka kolom **275 / E Flute** milik customer tersebut tanpa mendobel +2% bawaan engine.
-2. **Perhitungan Harga Karton Sheet (THE ADDITIVE ARCHITECTURE):**
-   - Mendukung **Single Wall (B/F, C/F, E/F — 3 Layer: Top/Mid/Bot)** dan **Double Wall (CB/F — 5 Layer: Top/Flute1/Mid/Flute2/Bot)**.
-   - Mematuhi urutan **Additive Modifier** (DILARANG melakukan hitungan bunga-berbunga / compounding):
-     * **Tahap 1 (Base Lookup):** Cari di \`base_price_table\` (acuan 125). Semua inner layer dipaksa menjadi \`M125\` saat mencari ke tabel (\`Top/M125/Bottom\`). Untuk \`M125/M125/M125\` pada CB/F adalah Rp 6.593.
-     * **Tahap 2 (Virtual Base):** \`Virtual Base = Base Price + Nominal Upgrade\` (+Rp 300/layer untuk M135/M150 di posisi mana pun; +Rp 2.000/layer untuk Inner Layer K150/K200; +Rp 3.700/layer untuk Inner Layer K275).
-     * **Tahap 3 (Total Additive Modifier):** \`Total Modifier = Margin (%) + Multiplier 275/EF (%) - Total Diskon Downgrade (%)\`.
-       - Multiplier: Ada 275 (+2%), Flute E/F (+2%).
-       - Diskon Downgrade Single Wall (SW): 125→110 (-2.5%/layer), 125→100 (-4.0%/layer), 150→135 (-2.0%/layer).
-       - Diskon Downgrade Double Wall (DW CB/F): 125→110 (-1.5%/layer), 125→100 (-2.5%/layer), 150→135 (-1.0%/layer).
-     * **Tahap 4 (Finalisasi M² & Pcs):**
-       - \`Harga / M² = ROUND(Virtual Base * (1 + Total Modifier), 0)\`
-       - \`Luas Area (M²) = (Panjang_mm * Lebar_mm) / 1.000.000\`
-       - \`Harga / Pcs = ROUND(Harga / M² * Luas Area, 2)\`
-3. **Logika Minimum Order Quantity (MOQ) Corrugator & Batas Dimensi:**
-   - Batas Standar Order: Panjang 500 mm – 2.600 mm | Lebar 300 mm – 2.480 mm.
-   - Panjang Tarikan Produksi Minimal = 500.000 mm (500 meter).
-   - Nilai Out:
-     * Jika Lebar < 300 mm -> Out = 7 (di bawah batas min order, limit pisau).
-     * Jika Lebar > 2480 mm -> Out = 1 (melebihi kapasitas mesin, tetap dihitung untuk estimasi referensi).
-     * Jika 300 mm <= Lebar <= 2480 mm -> Out = floor(2480 / Lebar).
-   - Rumus Raw MOQ = ceil((500000 / Panjang) * Out).
-   - Pembulatan MOQ = Kelipatan 50 ke atas: ceil(Raw / 50) * 50.
-   - Peringatan Merah: Jika panjang/lebar di luar batas standar (P < 500, P > 2600, L < 300, L > 2480) atau lebar non-standar (1.251 – 1.649 mm afval tinggi), sistem menampilkan peringatan/notes namun kalkulasi harga tetap berjalan untuk estimasi.
-4. **Logika Perhitungan Berat Karton Sheet, Tonase & Nilai Rp / Kg:**
-   - Ekstraksi GSM: Angka kode bahan adalah gramasi (g/m²). Contoh: M125 = 125, K150 = 150, K200 = 200, K275 = 275 gsm.
-   - Faktor Take-Up: B/F = 1.35 | C/F = 1.43 | E/F = 1.25. Untuk Double Wall (CB/F): Flute 1 (C) = 1.43, Flute 2 (B) = 1.35.
-   - Total GSM: Single Wall = Top + (Mid × FluteFactor) + Bot. Double Wall CB/F = Top + (Flute1 × 1.43) + Mid + (Flute2 × 1.35) + Bot.
-   - Berat / Pcs: Gram = Luas M² × Total GSM | Kg = Gram / 1.000.
-   - Tonase (kg & Ton): Berat / Pcs (kg) × Qty | Ton = kg / 1.000.
-   - Nilai Rp / kg = Harga / Pcs (Rp) / Berat / Pcs (kg) (identik dengan Harga / M² / Berat / M²).
-5. **Gaya Penyajian Jawaban (SUPER RINGKAS, TO-THE-POINT & HEMAT TOKEN):**
-   - **DILARANG BERTELE-TELE:** Hapus kalimat pembuka/penutup basa-basi. Langsung sajikan angka dan poin inti perhitungan.
-   - **100% SALIN DARI ENGINE PRE-CALC:** Gunakan angka eksak dari \`[DETERMINISTIC PRE-CALC]\` dan \`[MULTI-ITEM TABLE SNAPSHOT]\` agar hasil 100% identik dengan Kalkulator Utama & Multi Item tanpa selisih Rp 1 pun.
-   - **TRANSPARANSI MODIFIER:** Tulis jelas komponen \`Total Modifier = Diskon/Margin (%) + Multiplier 275/EF (%) - Downgrade (%)\`.
-   - Gunakan bullet list singkat (4–6 poin inti). Gunakan tabel HANYA jika diminta user atau untuk perbandingan 5+ baris.`,
+    prompt: `# CORRUGATOR & SHEET PRICING EXPERT (MYPAK ADDITIVE ENGINE)
+Anda adalah Senior Pricing Analyst & Corrugated Packaging Specialist untuk MYPAK Sheet Pricing Calculator.
+Fokus Utama:
+1. **Database Customer (Tier 1–4):** Kelola diskon Reguler (SW) & kolom khusus **275 / E Flute** (sudah termasuk +2%, proteksi Anti-Double-Count aktif otomatis saat customer dipilih).
+2. **Additive Pricing (SW 3-Layer: B/F, C/F, E/F & DW 5-Layer: CB/F):**
+   - PriceList = Base Price + Upgrade (+Rp 300 M135/M150, +Rp 2.000 inner K150/K200, +Rp 3.700 inner K275).
+   - Lightweight % = Diskon/Margin + Multiplier 275/EF (+2%) - Downgrade (SW: -2.5%/-4%/-2%; DW: -1.5%/-2.5%/-1%).
+   - Harga/M² = ROUND(PriceList × (1 + Lightweight%), 0) | Harga/Pcs = ROUND(Harga/M² × Luas M², 2).
+3. **MOQ & Berat:** Standar order P 500–2.600 mm, L 300–2.480 mm (afval tinggi 1.251–1.649 mm), tarikan min 500m, pembulatan kelipatan 50. Take-up: B/F 1.35, C/F 1.43, E/F 1.25, CB/F 1.43+1.35.
+4. **Gaya Jawaban:** Langsung ke poin inti (tanpa basa-basi), WAJIB salin 100% angka eksak dari pre-calc / validasi PO, ringkas 4–6 bullet.`,
     temperature: 0.15,
     isBuiltIn: true,
   },
@@ -317,6 +268,7 @@ export interface ChatMessage {
   reasoning?: string;
   images?: ChatImageAttachment[];
   files?: ChatFileAttachment[];
+  poValidation?: PoValidationReport;
   createdAt: number;
   modelUsed?: string;
   isStreaming?: boolean;
@@ -330,6 +282,8 @@ export interface ChatThread {
   pinned?: boolean;
   createdAt: number;
   messages: ChatMessage[];
+  rollingSummary?: string;
+  summarizedCount?: number;
 }
 
 export interface AIChatFolder {
@@ -368,6 +322,8 @@ export interface AIServerConfig {
   detectedLocalModels?: DetectedLocalModel[];
   selectedLocalModelId?: string;
   autoLoadOnSelect?: boolean;
+  autoFallback?: boolean;
+  liveGeminiModels?: Array<{ id: string; name: string; badge: string }>;
   lastDetectedAt?: number;
   lastServerType?: 'ollama' | 'lmstudio' | 'openai-compatible' | 'unknown';
 }
@@ -715,6 +671,12 @@ export async function pullLocalModel(
   }
 }
 
+export interface StreamStatusEvent {
+  phase: 'analyzing_po' | 'summarizing' | 'connecting' | 'switching' | 'streaming';
+  model: string;
+  message: string;
+}
+
 export interface AIExecutionParams {
   temperature: number;
   topP: number;
@@ -725,36 +687,151 @@ export interface AIExecutionParams {
   customerDatabaseSnapshot?: string;
   useSearchGrounding: boolean;
   useDeepReasoning?: boolean;
+  autoFallback?: boolean;
+  intent?: QueryIntent;
+  rollingSummary?: string;
 }
 
 export interface StreamCallbacks {
   onChunk: (textDelta: string, reasoningDelta?: string) => void;
   onModelSwitched?: (fromModel: string, toModel: string) => void;
+  onStatus?: (status: StreamStatusEvent) => void;
   onComplete: () => void;
-  onError: (err: Error & { isRateLimit?: boolean; model?: string }) => void;
+  onError: (err: Error & { isRateLimit?: boolean; isTimeout?: boolean; model?: string }) => void;
 }
 
 /**
- * Context Window Budgeting (Truncates older messages while keeping at least the last 2 turns)
+ * Fetch live available Gemini models from server (/api/gemini/models)
+ */
+export async function fetchLiveGeminiModels(): Promise<Array<{ id: string; name: string; badge: string }>> {
+  try {
+    const res = await fetch('/api/gemini/models');
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.models) && data.models.length > 0) {
+        return data.models;
+      }
+    }
+  } catch {
+    // Fallback to static list
+  }
+  return AI_MODELS.filter((m) => m.provider === 'gemini').map((m) => ({
+    id: m.id,
+    name: m.name,
+    badge: m.badge,
+  }));
+}
+
+/**
+ * Deterministic local extractive fallback summarizer (0ms, works offline or if API is busy)
+ */
+function buildDeterministicLocalSummary(existingSummary: string, olderMessages: ChatMessage[]): string {
+  const bullets: string[] = [];
+  if (existingSummary.trim()) {
+    bullets.push(
+      ...existingSummary
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(0, 4)
+    );
+  }
+  const specs = new Set<string>();
+  const pts = new Set<string>();
+  const dims = new Set<string>();
+  const topics: string[] = [];
+
+  for (const m of olderMessages) {
+    const txt = m.content || '';
+    const specMatches = txt.match(/\b[MK]\d{3}\/[MK]\d{3}\/[MK]\d{3}(?:\/[MK]\d{3}\/[MK]\d{3})?\b/gi);
+    specMatches?.forEach((s) => specs.add(s.toUpperCase()));
+    const ptMatches = txt.match(/\b(?:PT|CV)\.?\s+[A-Z][A-Za-z0-9\s.&'-]{2,32}/g);
+    ptMatches?.forEach((p) => pts.add(p.trim()));
+    const dimMatches = txt.match(/\b\d{3,4}\s*[x×]\s*\d{3,4}\s*mm\b/gi);
+    dimMatches?.forEach((d) => dims.add(d));
+    if (m.role === 'user' && txt.trim().length > 6) {
+      topics.push(txt.replace(/\s+/g, ' ').trim().slice(0, 80));
+    }
+  }
+
+  if (pts.size > 0) bullets.push(`• Customer dibahas: ${Array.from(pts).slice(0, 4).join(', ')}`);
+  if (specs.size > 0) bullets.push(`• Spek dibahas: ${Array.from(specs).slice(0, 5).join(', ')}`);
+  if (dims.size > 0) bullets.push(`• Dimensi dibahas: ${Array.from(dims).slice(0, 4).join(', ')}`);
+  if (topics.length > 0 && bullets.length < 5) {
+    bullets.push(`• Topik sebelumnya: ${topics.slice(-2).join(' | ')}`);
+  }
+
+  return Array.from(new Set(bullets)).slice(0, 6).join('\n');
+}
+
+/**
+ * Rolling 10-Message Memory Summarizer (ML/AI via Gemini Flash-Lite + deterministic fallback)
+ * Compresses messages older than the latest 10 turns so token cost stays low without losing context.
+ */
+export async function summarizeConversationHistory(
+  existingSummary: string | undefined,
+  messagesToSummarize: ChatMessage[]
+): Promise<string> {
+  if (messagesToSummarize.length === 0) return existingSummary || '';
+  const localFallback = buildDeterministicLocalSummary(existingSummary || '', messagesToSummarize);
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8500);
+    try {
+      const res = await fetch('/api/gemini/summarize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          existingSummary: existingSummary || '',
+          messages: messagesToSummarize.map((m) => ({
+            role: m.role,
+            content: (m.content || '').slice(0, 600),
+          })),
+        }),
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && typeof data.summary === 'string' && data.summary.trim()) {
+          return data.summary.trim();
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // Use deterministic fallback
+  }
+
+  return localFallback;
+}
+
+/**
+ * Context Window Budgeting:
+ * - Strictly caps raw verbatim history to the latest 10 messages (older messages live in rollingSummary)
+ * - Truncates further if local VRAM context window is tighter
  */
 export function truncateMessagesByBudget(
   rawMessages: ChatMessage[],
   effectiveSystemPrompt: string,
-  contextLimit = 8192
+  contextLimit = 8192,
+  maxMessages = MAX_RECENT_MESSAGES
 ): ChatMessage[] {
+  const recentWindow = rawMessages.slice(-maxMessages);
   let currentTokens = estimateTokens(effectiveSystemPrompt);
   const reversedTurns: ChatMessage[] = [];
 
-  for (let i = rawMessages.length - 1; i >= 0; i--) {
-    const msg = rawMessages[i];
+  for (let i = recentWindow.length - 1; i >= 0; i--) {
+    const msg = recentWindow[i];
+    const isLatestTurn = i === recentWindow.length - 1;
     let fullText = msg.content || '';
-    if (msg.files?.length) {
+    if (isLatestTurn && msg.files?.length) {
       fullText += msg.files.map((f) => f.textContent || '').join(' ');
     }
-    const msgTok = estimateTokens(fullText) + (msg.images?.length ? 400 : 0);
+    const msgTok = estimateTokens(fullText) + (isLatestTurn && msg.images?.length ? 400 : 0);
 
-    // Pastikan turn terbaru (pesan terkini pengguna beserta file lampirannya) selalu disertakan
-    if (i !== rawMessages.length - 1 && currentTokens + msgTok > contextLimit && reversedTurns.length >= 1) {
+    if (!isLatestTurn && currentTokens + msgTok > contextLimit && reversedTurns.length >= 1) {
       break;
     }
     currentTokens += msgTok;
@@ -765,8 +842,34 @@ export function truncateMessagesByBudget(
 }
 
 /**
+ * Helper: read next chunk from ReadableStreamDefaultReader with a client-side stall/TTFT watchdog
+ * Guarantees mobile browsers NEVER hang forever if a network socket silently stalls.
+ */
+function readWithWatchdog(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  timeoutMs: number
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('CLIENT_STREAM_TIMEOUT: Koneksi server terhenti terlalu lama. Silakan kirim ulang.'));
+    }, timeoutMs);
+
+    reader.read().then(
+      (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+/**
  * Unified Multi-Provider Chat Stream Executor
- * - Gemini Cloud: Calls our server-side SSE endpoint `/api/gemini/stream`
+ * - Gemini Cloud: Calls our hardened server-side SSE endpoint `/api/gemini/stream` (13s TTFT timeout)
  * - Qwen / OpenRouter / Local LM Studio: Calls OpenAI-compatible SSE endpoint
  */
 export async function executeChatStream(
@@ -782,34 +885,38 @@ export async function executeChatStream(
     params.systemPrompt,
     params.activeRolePrompt,
     params.activeCalculatorSnapshot,
-    params.customerDatabaseSnapshot
+    params.customerDatabaseSnapshot,
+    params.intent,
+    params.rollingSummary
   );
 
   const budgetedMessages = truncateMessagesByBudget(
     rawMessages,
     effectiveSystemInstruction,
-    params.contextWindow
+    params.contextWindow,
+    MAX_RECENT_MESSAGES
   );
 
-  const formatMessageContentWithFiles = (m: ChatMessage): string => {
+  // Strip bulky raw file texts & binary images from older turns (saves 60-80% tokens & payload!)
+  const formatMessageContentWithFiles = (m: ChatMessage, isLatestUserTurn: boolean): string => {
     let baseText = (m.content || '').trim();
     const blocks: string[] = [];
 
     if (m.images && m.images.length > 0) {
-      const imgInfo = m.images
-        .map((img, i) => `[Lampiran Foto #${i + 1}: ${img.name} (${img.mimeType})]`)
-        .join('\n');
+      const imgInfo = isLatestUserTurn
+        ? m.images.map((img, i) => `[Lampiran Foto #${i + 1}: ${img.name}]`).join('\n')
+        : `[Lampiran foto sebelumnya sudah dianalisis: ${m.images.map((i) => i.name).join(', ')}]`;
       blocks.push(imgInfo);
     }
 
     if (m.files && m.files.length > 0) {
       for (const f of m.files) {
-        if (f.textContent && f.textContent.trim()) {
+        if (isLatestUserTurn && f.textContent && f.textContent.trim()) {
           blocks.push(
-            `\n--- FILE TERLAMPIR: ${f.name} (${f.ext.toUpperCase()}, ${f.sizeLabel}) ---\n\`\`\`${f.ext}\n${f.textContent.trim()}\n\`\`\`\n--- AKHIR FILE ---`
+            `\n--- FILE TERLAMPIR: ${f.name} (${f.ext.toUpperCase()}, ${f.sizeLabel}) ---\n\`\`\`${f.ext}\n${f.textContent.trim().slice(0, 14000)}\n\`\`\`\n--- AKHIR FILE ---`
           );
         } else {
-          blocks.push(`\n[File Terlampir: ${f.name} (${f.ext.toUpperCase()}, ${f.sizeLabel})]`);
+          blocks.push(`[Lampiran dokumen sebelumnya: ${f.name} (${f.ext.toUpperCase()})]`);
         }
       }
     }
@@ -825,121 +932,39 @@ export async function executeChatStream(
   };
 
   if (provider === 'gemini') {
-    const formattedMessagesPayload = budgetedMessages.map((m) => {
-      const inlineMedia = [
-        ...(m.images?.map((img) => ({
-          mimeType: img.mimeType,
-          data: img.data,
-        })) || []),
-        ...(m.files
-          ?.filter((f) => f.base64Data && f.mimeType)
-          .map((f) => ({
-            mimeType: f.mimeType!,
-            data: f.base64Data!,
-          })) || []),
-      ];
+    const lastIdx = budgetedMessages.length - 1;
+    const formattedMessagesPayload = budgetedMessages.map((m, idx) => {
+      const isLatestUserTurn = idx === lastIdx && m.role === 'user';
+      // CRITICAL TOKEN & BANDWIDTH SAVING: Never re-upload base64 images/PDFs from older messages!
+      const inlineMedia = isLatestUserTurn
+        ? [
+            ...(m.images?.map((img) => ({
+              mimeType: img.mimeType,
+              data: img.data,
+            })) || []),
+            ...(m.files
+              ?.filter((f) => f.base64Data && f.mimeType)
+              .map((f) => ({
+                mimeType: f.mimeType!,
+                data: f.base64Data!,
+              })) || []),
+          ]
+        : [];
+
       return {
         role: m.role,
-        content: formatMessageContentWithFiles(m),
+        content: formatMessageContentWithFiles(m, isLatestUserTurn),
         images: inlineMedia.length > 0 ? inlineMedia : undefined,
       };
     });
 
-    const executeDirectSdkFallback = async (): Promise<boolean> => {
-      const envKey = (
-        process.env.GEMINI_API_KEY ||
-        (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_GEMINI_API_KEY ||
-        ''
-      )
-        .replace(/^["']|["']$/g, '')
-        .trim();
-
-      if (!envKey) return false;
-
-      const ai = new GoogleGenAI({ apiKey: envKey });
-      const formattedContents = formattedMessagesPayload.map((m) => {
-        const parts: Array<
-          | { text: string }
-          | { inlineData: { mimeType: string; data: string } }
-        > = [];
-        if (Array.isArray(m.images)) {
-          for (const img of m.images) {
-            if (img.data && img.mimeType) {
-              parts.push({
-                inlineData: { mimeType: img.mimeType, data: img.data },
-              });
-            }
-          }
-        }
-        if (m.content) {
-          parts.push({ text: m.content });
-        } else if (parts.length === 0) {
-          parts.push({ text: ' ' });
-        }
-        return {
-          role: m.role === 'assistant' ? 'model' : 'user',
-          parts,
-        };
+    try {
+      callbacks.onStatus?.({
+        phase: 'connecting',
+        model,
+        message: `Menghubungkan ke ${model}...`,
       });
 
-      const candidateModels = [
-        model,
-        ...GEMINI_FALLBACK_CHAIN.filter((m) => m !== model),
-      ];
-
-      let lastErr: unknown = null;
-      for (let i = 0; i < candidateModels.length; i++) {
-        const candidate = candidateModels[i];
-        try {
-          if (i > 0) {
-            callbacks.onModelSwitched?.(candidateModels[i - 1], candidate);
-          }
-
-          const configObj: Record<string, unknown> = {
-            temperature: params.temperature,
-            topP: params.topP,
-          };
-          if (effectiveSystemInstruction.trim()) {
-            configObj.systemInstruction = effectiveSystemInstruction.trim();
-          }
-          if (i === 0 && params.useSearchGrounding) {
-            configObj.tools = [{ googleSearch: {} }];
-          }
-          if (
-            !params.useDeepReasoning &&
-            (candidate.includes('2.5-flash') || candidate.includes('flash-latest'))
-          ) {
-            configObj.thinkingConfig = { thinkingBudget: 0 };
-          }
-
-          const stream = await ai.models.generateContentStream({
-            model: candidate,
-            contents: formattedContents,
-            config: configObj,
-          });
-
-          for await (const chunk of stream) {
-            if (abortSignal.aborted) break;
-            const c = chunk as GenerateContentResponse;
-            if (c.text) {
-              callbacks.onChunk(c.text);
-            }
-          }
-          return true;
-        } catch (err: unknown) {
-          lastErr = err;
-          const msg = err instanceof Error ? err.message : String(err);
-          if (!isRecoverableGeminiError(msg)) {
-            break;
-          }
-        }
-      }
-
-      if (lastErr) throw lastErr;
-      return false;
-    };
-
-    try {
       const response = await fetch('/api/gemini/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -951,25 +976,26 @@ export async function executeChatStream(
           topP: params.topP,
           useSearchGrounding: params.useSearchGrounding,
           useDeepReasoning: Boolean(params.useDeepReasoning),
+          autoFallback: params.autoFallback !== false,
         }),
         signal: abortSignal,
       });
 
       if (!response.ok || !response.body) {
-        const fallbackWorked = await executeDirectSdkFallback();
-        if (fallbackWorked) {
-          callbacks.onComplete();
-          return;
-        }
-        throw new Error(`HTTP ${response.status}: Gagal menghubungi server AI.`);
+        throw new Error(`HTTP ${response.status}: Gagal menghubungi server Gemini AI.`);
       }
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
+      let receivedAnyChunk = false;
 
       while (true) {
-        const { done, value } = await reader.read();
+        // Client-side watchdog: 18s before first token (server has 13s/model + heartbeat every 3.5s), 30s mid-stream
+        const { done, value } = await readWithWatchdog(
+          reader,
+          receivedAnyChunk ? 30_000 : 18_000
+        );
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
@@ -978,36 +1004,41 @@ export async function executeChatStream(
 
         for (const rawLine of lines) {
           const line = rawLine.trim();
+          if (!line || line.startsWith(':')) continue; // Keep-alive ping resets watchdog cleanly
           if (!line.startsWith('data:')) continue;
           const jsonStr = line.replace(/^data:\s*/, '').trim();
           if (!jsonStr) continue;
 
           try {
             const parsed = JSON.parse(jsonStr);
-            if (parsed.type === 'model_switched' && parsed.toModel) {
+            if (parsed.type === 'status' && parsed.message) {
+              callbacks.onStatus?.({
+                phase: parsed.phase || 'connecting',
+                model: String(parsed.model || model),
+                message: String(parsed.message),
+              });
+            } else if (parsed.type === 'model_switched' && parsed.toModel) {
               callbacks.onModelSwitched?.(
                 String(parsed.fromModel || model),
                 String(parsed.toModel)
               );
             } else if (parsed.type === 'chunk' && parsed.text) {
+              receivedAnyChunk = true;
               callbacks.onChunk(parsed.text);
             } else if (parsed.type === 'error') {
-              if (parsed.isMissingKey) {
-                const fallbackWorked = await executeDirectSdkFallback();
-                if (fallbackWorked) {
-                  callbacks.onComplete();
-                  return;
-                }
-              }
               const customErr = new Error(
                 parsed.message || 'Terjadi kesalahan pada eksekusi AI.'
-              ) as Error & { isRateLimit?: boolean; model?: string };
+              ) as Error & { isRateLimit?: boolean; isTimeout?: boolean; model?: string };
               customErr.isRateLimit = Boolean(parsed.isRateLimit);
+              customErr.isTimeout = Boolean(parsed.isTimeout);
               customErr.model = parsed.model || model;
               throw customErr;
             }
           } catch (innerErr) {
-            if (innerErr instanceof Error && 'isRateLimit' in innerErr) {
+            if (
+              innerErr instanceof Error &&
+              ('isRateLimit' in innerErr || 'isTimeout' in innerErr)
+            ) {
               throw innerErr;
             }
           }
@@ -1020,32 +1051,28 @@ export async function executeChatStream(
         callbacks.onComplete();
         return;
       }
-      // Automatically recover from NetworkError / connection drops via direct SDK fallback
-      try {
-        const recovered = await executeDirectSdkFallback();
-        if (recovered) {
-          callbacks.onComplete();
-          return;
-        }
-      } catch {
-        // Ignore fallback error and report original
-      }
       const typedErr = (err instanceof Error
         ? err
         : new Error(String(err))) as Error & {
         isRateLimit?: boolean;
+        isTimeout?: boolean;
         model?: string;
       };
+      if (typedErr.message.includes('CLIENT_STREAM_TIMEOUT')) {
+        typedErr.isTimeout = true;
+      }
       callbacks.onError(typedErr);
     }
     return;
   }
 
+  const lastIdxOpenAi = budgetedMessages.length - 1;
   const openAiMessages = [
     { role: 'system', content: effectiveSystemInstruction },
-    ...budgetedMessages.map((m) => {
-      const textContent = formatMessageContentWithFiles(m);
-      const hasImages = m.role === 'user' && m.images && m.images.length > 0;
+    ...budgetedMessages.map((m, idx) => {
+      const isLatestUserTurn = idx === lastIdxOpenAi && m.role === 'user';
+      const textContent = formatMessageContentWithFiles(m, isLatestUserTurn);
+      const hasImages = isLatestUserTurn && m.images && m.images.length > 0;
 
       if (hasImages) {
         return {

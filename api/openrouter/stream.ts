@@ -2,7 +2,10 @@ import { GoogleGenAI, GenerateContentResponse } from '@google/genai';
 
 export const config = {
   runtime: 'nodejs',
+  maxDuration: 60,
 };
+
+export const maxDuration = 60;
 
 // Verified active 2026 OpenRouter free models + openrouter/free router
 const OPENROUTER_FALLBACK_CHAIN = [
@@ -17,7 +20,7 @@ const OPENROUTER_FALLBACK_CHAIN = [
 const GEMINI_BACKUP_CHAIN = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-flash-latest',
+  'gemini-4-hydrogen',
 ];
 
 function isRecoverableOpenRouterError(status: number, errMsg: string): boolean {

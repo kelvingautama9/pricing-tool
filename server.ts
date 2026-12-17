@@ -3,22 +3,22 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI, GenerateContentResponse } from '@google/genai';
+import { GoogleGenAI, GenerateContentResponse, Type } from '@google/genai';
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Production-hardened Gemini fallback chain: highest quota, lowest latency, zero experimental 404/preview bottlenecks
+// Fast, verified, high-quota Gemini fallback chain (no slow Pro or broken aliases in auto-fallback)
 const GEMINI_FALLBACK_CHAIN = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-flash-latest',
-  'gemini-2.5-pro',
-  'gemini-3.1-flash-lite',
-  'gemini-3.1-pro-preview',
+  'gemini-4-hydrogen',
 ];
+
+const TTFT_TIMEOUT_MS = 13_000;
+const CHUNK_STALL_TIMEOUT_MS = 25_000;
 
 const OPENROUTER_FALLBACK_CHAIN = [
   'openrouter/free',
@@ -32,12 +32,17 @@ const OPENROUTER_FALLBACK_CHAIN = [
 function isRecoverableModelError(errMsg: string): boolean {
   const lower = errMsg.toLowerCase();
   return (
+    errMsg.includes('TTFT_TIMEOUT') ||
+    errMsg.includes('STREAM_STALL') ||
     errMsg.includes('503') ||
     errMsg.includes('429') ||
     errMsg.includes('404') ||
     errMsg.includes('500') ||
     errMsg.includes('502') ||
     errMsg.includes('504') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('aborted') ||
     lower.includes('unavailable') ||
     lower.includes('high demand') ||
     lower.includes('overloaded') ||
@@ -47,6 +52,24 @@ function isRecoverableModelError(errMsg: string): boolean {
     lower.includes('not found') ||
     lower.includes('not supported')
   );
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, errorCode: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${errorCode}: Model tidak merespons dalam ${Math.round(ms / 1000)} detik.`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 async function startServer() {
@@ -1020,6 +1043,225 @@ async function startServer() {
     }
   });
 
+  app.get('/api/gemini/models', async (_req, res) => {
+    const CURATED = [
+      { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', badge: 'Cepat & Stabil' },
+      { id: 'gemini-2.5-flash-lite', name: 'gemini-2.5-flash-lite', badge: 'Ultra Cepat' },
+      { id: 'gemini-4-hydrogen', name: 'gemini-4-hydrogen', badge: 'Gemini 4 Flash' },
+      { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', badge: 'Deep Reasoning' },
+    ];
+    try {
+      const apiKey = resolveApiKey();
+      if (!apiKey) {
+        return res.json({ connected: false, models: CURATED });
+      }
+      const ai = getGeminiClient();
+      const liveIds: string[] = [];
+      const pager = await withTimeout(ai.models.list({ config: { pageSize: 50 } }), 5000, 'LIST_TIMEOUT');
+      for await (const m of pager) {
+        const rawName = String(m.name || '').replace(/^models\//, '');
+        if (!rawName) continue;
+        if (
+          /^(gemini-1\.|gemini-2\.0|gemini-pro$|embedding|text-embedding|imagen|veo|lyria|aqa)/i.test(rawName) ||
+          /(embedding|tts|imagen|audio|live|transcribe|robotics|computer-use)/i.test(rawName)
+        ) {
+          continue;
+        }
+        if (/^(gemini-|gemma-)/i.test(rawName)) {
+          liveIds.push(rawName);
+        }
+        if (liveIds.length >= 25) break;
+      }
+
+      const merged = [...CURATED];
+      const seen = new Set(merged.map((m) => m.id));
+      for (const id of liveIds) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        let badge = 'Gemini Live';
+        if (id.includes('flash-lite')) badge = 'Flash Lite';
+        else if (id.includes('4-hydrogen')) badge = 'Gemini 4 Flash';
+        else if (id.includes('gemma')) badge = 'Gemma Cloud';
+        else if (id.includes('pro')) badge = 'Deep Reasoning';
+        merged.push({ id, name: id, badge });
+      }
+      return res.json({ connected: true, models: merged.slice(0, 12) });
+    } catch {
+      return res.json({ connected: true, models: CURATED });
+    }
+  });
+
+  app.post('/api/gemini/summarize', async (req, res) => {
+    const existingSummary = String(req.body?.existingSummary || '').trim();
+    const messages = Array.isArray(req.body?.messages) ? req.body.messages : [];
+    if (messages.length === 0) {
+      return res.json({ success: true, summary: existingSummary });
+    }
+    const apiKey = resolveApiKey();
+    if (!apiKey) {
+      return res.json({ success: false, summary: existingSummary });
+    }
+    try {
+      const ai = getGeminiClient();
+      const transcript = messages
+        .slice(-20)
+        .map(
+          (m: { role: string; content: string }) =>
+            `${m.role === 'user' ? 'USER' : 'AI'}: ${String(m.content || '').slice(0, 600)}`
+        )
+        .join('\n');
+
+      const prompt = `Ringkas percakapan berikut menjadi memori singkat (maksimal 6 poin bullet, Bahasa Indonesia, padat & faktual) agar AI tetap mengingat konteks penting tanpa perlu membaca riwayat lama.
+WAJIB pertahankan jika ada: nama customer/PT, spesifikasi bahan karton (mis. K150/M125/K125, flute), ukuran P×L mm, qty, harga/diskon/keputusan terakhir, dan nomor PO.
+${existingSummary ? `\n[RINGKASAN SEBELUMNYA]\n${existingSummary}\n` : ''}
+[PESAN BARU YANG AKAN DIRINGKAS]
+${transcript}
+
+Tulis HANYA poin ringkasannya tanpa pembuka/penutup:`;
+
+      let summaryText = '';
+      for (const modelName of ['gemini-2.5-flash-lite', 'gemini-2.5-flash']) {
+        try {
+          const resp = await withTimeout(
+            ai.models.generateContent({
+              model: modelName,
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              config: {
+                temperature: 0.1,
+                maxOutputTokens: 350,
+                thinkingConfig: { thinkingBudget: 0 },
+              },
+            }),
+            9000,
+            'SUMMARIZE_TIMEOUT'
+          );
+          if (resp.text && resp.text.trim()) {
+            summaryText = resp.text.trim();
+            break;
+          }
+        } catch {
+          // Try next
+        }
+      }
+      return res.json({
+        success: Boolean(summaryText),
+        summary: summaryText || existingSummary,
+      });
+    } catch {
+      return res.json({ success: false, summary: existingSummary });
+    }
+  });
+
+  app.post('/api/gemini/extract-po', async (req, res) => {
+    const images = Array.isArray(req.body?.images) ? req.body.images : [];
+    const pdfBase64 = typeof req.body?.pdfBase64 === 'string' ? req.body.pdfBase64 : '';
+    const documentText = typeof req.body?.documentText === 'string' ? req.body.documentText : '';
+    const userNote = typeof req.body?.userNote === 'string' ? req.body.userNote : '';
+
+    if (images.length === 0 && !pdfBase64 && !documentText.trim()) {
+      return res.status(400).json({ success: false, message: 'Tidak ada gambar, PDF, atau teks PO.' });
+    }
+
+    const apiKey = resolveApiKey();
+    if (!apiKey) {
+      return res.json({ success: false, isMissingKey: true, message: 'GEMINI_API_KEY belum tersedia di server.' });
+    }
+
+    const PO_EXTRACTION_SCHEMA = {
+      type: Type.OBJECT,
+      properties: {
+        isPoDocument: { type: Type.BOOLEAN },
+        poNumber: { type: Type.STRING },
+        poDate: { type: Type.STRING },
+        customerName: { type: Type.STRING },
+        notes: { type: Type.STRING },
+        items: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              itemName: { type: Type.STRING },
+              rawSpecText: { type: Type.STRING },
+              flute: { type: Type.STRING },
+              topLayer: { type: Type.STRING },
+              flute1Layer: { type: Type.STRING },
+              midLayer: { type: Type.STRING },
+              flute2Layer: { type: Type.STRING },
+              botLayer: { type: Type.STRING },
+              sheetLengthMm: { type: Type.NUMBER },
+              sheetWidthMm: { type: Type.NUMBER },
+              quantityPcs: { type: Type.NUMBER },
+              poUnitPriceRp: { type: Type.NUMBER },
+            },
+            required: ['rawSpecText'],
+          },
+        },
+      },
+      required: ['isPoDocument', 'items'],
+    };
+
+    const PO_EXTRACTION_PROMPT = `Anda adalah mesin ekstraksi dokumen Purchase Order (PO) & RFQ pabrik karton corrugated sheet (MYPAK).
+TUGAS: Ekstrak data PO dari gambar/PDF/teks terlampir ke JSON terstruktur secara SANGAT TELITI.
+ATURAN KETAT (0% HALUSINASI):
+1. Baca persis angka & teks yang terlihat di dokumen. JANGAN menghitung harga sendiri atau mengarang angka.
+2. customerName adalah nama perusahaan PEMBELI (penerbit PO), BUKAN nama supplier "MYPAK".
+3. Konversi notasi substance: Single Wall (3 layer: topLayer/midLayer/botLayer), Double Wall (5 layer: topLayer/flute1Layer/midLayer/flute2Layer/botLayer, flute="CB/F"). Flute: B/BF->"B/F", C/CF->"C/F", E/EF->"E/F", BC/CB/DW->"CB/F".
+4. Dimensi sheet dalam mm (konversi cm ke mm x10 jika tertulis cm).
+5. poUnitPriceRp: harga satuan per pcs/sheet dalam Rupiah angka murni (0 jika tidak tertulis).
+6. Jika dokumen bukan PO / tidak berisi spesifikasi karton, set isPoDocument=false dan items=[].`;
+
+    try {
+      const ai = getGeminiClient();
+      const parts: Array<
+        | { text: string }
+        | { inlineData: { mimeType: string; data: string } }
+      > = [];
+
+      for (const img of images.slice(0, 3)) {
+        if (img?.data && img?.mimeType) {
+          parts.push({ inlineData: { mimeType: String(img.mimeType), data: String(img.data) } });
+        }
+      }
+      if (pdfBase64) {
+        parts.push({ inlineData: { mimeType: 'application/pdf', data: pdfBase64 } });
+      }
+      let promptText = PO_EXTRACTION_PROMPT;
+      if (documentText.trim()) promptText += `\n\n[TEKS DOKUMEN TERLAMPIR]\n${documentText.slice(0, 14000)}`;
+      if (userNote.trim()) promptText += `\n\n[CATATAN USER]\n${userNote.slice(0, 500)}`;
+      parts.push({ text: promptText });
+
+      let lastError = 'Gagal mengekstrak dokumen PO.';
+      for (const modelName of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
+        try {
+          const resp = await withTimeout(
+            ai.models.generateContent({
+              model: modelName,
+              contents: [{ role: 'user', parts }],
+              config: {
+                temperature: 0.0,
+                maxOutputTokens: 2048,
+                responseMimeType: 'application/json',
+                responseSchema: PO_EXTRACTION_SCHEMA,
+                thinkingConfig: { thinkingBudget: 0 },
+              },
+            }),
+            TTFT_TIMEOUT_MS,
+            'PO_EXTRACT_TIMEOUT'
+          );
+          const rawJson = resp.text?.trim() || '';
+          if (rawJson) {
+            return res.json({ success: true, modelUsed: modelName, data: JSON.parse(rawJson) });
+          }
+        } catch (err: unknown) {
+          lastError = err instanceof Error ? err.message : String(err);
+        }
+      }
+      return res.json({ success: false, message: lastError });
+    } catch (err: unknown) {
+      return res.json({ success: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
   app.post('/api/gemini/stream', async (req, res) => {
     const {
       model = 'gemini-2.5-flash',
@@ -1029,6 +1271,7 @@ async function startServer() {
       topP = 0.95,
       useSearchGrounding = false,
       useDeepReasoning = false,
+      autoFallback = true,
     } = req.body || {};
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -1039,14 +1282,43 @@ async function startServer() {
       res.flushHeaders();
     }
 
-    const sendEvent = (payload: Record<string, unknown>) => {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
-      if (typeof (res as unknown as { flush?: () => void }).flush === 'function') {
-        (res as unknown as { flush: () => void }).flush();
+    let clientDisconnected = false;
+    req.on('close', () => {
+      clientDisconnected = true;
+    });
+
+    const safeWrite = (raw: string) => {
+      if (clientDisconnected || res.writableEnded) return;
+      try {
+        res.write(raw);
+        if (typeof (res as unknown as { flush?: () => void }).flush === 'function') {
+          (res as unknown as { flush: () => void }).flush();
+        }
+      } catch {
+        clientDisconnected = true;
       }
     };
 
+    const sendEvent = (payload: Record<string, unknown>) => {
+      safeWrite(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    const heartbeat = setInterval(() => {
+      safeWrite(': ping\n\n');
+    }, 3500);
+
     try {
+      const apiKey = resolveApiKey();
+      if (!apiKey) {
+        sendEvent({
+          type: 'error',
+          isMissingKey: true,
+          model,
+          message: 'GEMINI_API_KEY belum terkonfigurasi pada server.',
+        });
+        return;
+      }
+
       const ai = getGeminiClient();
 
       const formattedContents = messages.map(
@@ -1090,10 +1362,16 @@ async function startServer() {
         targetModel: string,
         enableSearch: boolean
       ) => {
+        const startTime = Date.now();
+        const isGemini4 = targetModel.startsWith('gemini-4-');
         const configObj: Record<string, unknown> = {
-          temperature: Number(temperature),
-          topP: Number(topP),
+          maxOutputTokens: useDeepReasoning ? 4096 : 2048,
         };
+
+        if (!isGemini4) {
+          configObj.temperature = Number(temperature);
+          configObj.topP = Number(topP);
+        }
 
         if (systemInstruction && systemInstruction.trim()) {
           configObj.systemInstruction = systemInstruction.trim();
@@ -1103,45 +1381,88 @@ async function startServer() {
           configObj.tools = [{ googleSearch: {} }];
         }
 
-        // Sub-second TTFT optimization: disable internal hidden thinking delay on Flash models unless Deep Research is requested
-        if (
-          !useDeepReasoning &&
-          (targetModel.includes('2.5-flash') || targetModel.includes('flash-latest'))
-        ) {
+        if (!useDeepReasoning && targetModel.includes('2.5-flash')) {
           configObj.thinkingConfig = { thinkingBudget: 0 };
         }
 
-        const responseStream = await ai.models.generateContentStream({
+        sendEvent({
+          type: 'status',
+          phase: 'connecting',
           model: targetModel,
-          contents: formattedContents,
-          config: configObj,
+          message: `Menghubungkan ke ${targetModel}...`,
         });
 
-        for await (const chunk of responseStream) {
-          const c = chunk as GenerateContentResponse;
+        const responseStream = await withTimeout(
+          ai.models.generateContentStream({
+            model: targetModel,
+            contents: formattedContents,
+            config: configObj,
+          }),
+          TTFT_TIMEOUT_MS,
+          'TTFT_TIMEOUT'
+        );
+
+        const iterator = responseStream[Symbol.asyncIterator]();
+        let receivedFirstToken = false;
+
+        while (!clientDisconnected) {
+          const remainingTtftMs = Math.max(
+            1500,
+            TTFT_TIMEOUT_MS - (Date.now() - startTime)
+          );
+          const stepTimeoutMs = receivedFirstToken
+            ? CHUNK_STALL_TIMEOUT_MS
+            : remainingTtftMs;
+
+          const nextStep = await withTimeout(
+            iterator.next(),
+            stepTimeoutMs,
+            receivedFirstToken ? 'STREAM_STALL' : 'TTFT_TIMEOUT'
+          );
+
+          if (nextStep.done) break;
+
+          const c = nextStep.value as GenerateContentResponse;
           const textChunk = c.text;
           if (textChunk) {
+            if (!receivedFirstToken) {
+              receivedFirstToken = true;
+              sendEvent({
+                type: 'status',
+                phase: 'streaming',
+                model: targetModel,
+                message: `Menulis jawaban (${targetModel})...`,
+              });
+            }
             sendEvent({ type: 'chunk', text: textChunk, activeModel: targetModel });
           }
         }
+
+        if (!receivedFirstToken && !clientDisconnected) {
+          throw new Error('TTFT_TIMEOUT: Model tidak menghasilkan teks.');
+        }
       };
 
-      // Build ordered candidate list starting with requested model, followed by fallback chain
-      const candidateModels = [
-        model,
-        ...GEMINI_FALLBACK_CHAIN.filter((m) => m !== model),
-      ];
+      const candidateModels = autoFallback
+        ? [model, ...GEMINI_FALLBACK_CHAIN.filter((m) => m !== model)].slice(0, 3)
+        : [model];
 
       let succeeded = false;
       let lastError: unknown = null;
 
       for (let i = 0; i < candidateModels.length; i++) {
+        if (clientDisconnected) break;
         const candidate = candidateModels[i];
         const isFallbackAttempt = i > 0;
 
         try {
           if (isFallbackAttempt) {
-            // Notify client that we automatically switched model due to high demand / limit
+            sendEvent({
+              type: 'status',
+              phase: 'switching',
+              model: candidate,
+              message: `Beralih otomatis ke ${candidate}...`,
+            });
             sendEvent({
               type: 'model_switched',
               fromModel: candidateModels[i - 1],
@@ -1160,7 +1481,6 @@ async function startServer() {
           const errMsg =
             attemptErr instanceof Error ? attemptErr.message : String(attemptErr);
 
-          // If search grounding caused a 400 on the primary model, retry same model without search
           if (
             i === 0 &&
             useSearchGrounding &&
@@ -1179,21 +1499,20 @@ async function startServer() {
 
           const latestMsg =
             lastError instanceof Error ? lastError.message : String(lastError);
-          if (!isRecoverableModelError(latestMsg)) {
+          if (!autoFallback || !isRecoverableModelError(latestMsg)) {
             break;
           }
-          // Otherwise continue loop to next fallback model automatically!
         }
       }
 
-      if (!succeeded && lastError) {
+      if (!succeeded && !clientDisconnected && lastError) {
         throw lastError;
       }
 
       sendEvent({ type: 'done' });
-      res.end();
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
+      const isTimeout = errMsg.includes('TTFT_TIMEOUT') || errMsg.includes('STREAM_STALL');
       const isRateLimit =
         errMsg.includes('429') ||
         errMsg.includes('503') ||
@@ -1204,12 +1523,19 @@ async function startServer() {
       sendEvent({
         type: 'error',
         isRateLimit,
+        isTimeout,
         model,
-        message: isRateLimit
+        message: isTimeout
+          ? 'Model Gemini tidak merespons dalam batas 13 detik (TTFT Timeout). Silakan kirim ulang atau pilih gemini-2.5-flash-lite.'
+          : isRateLimit
           ? 'Seluruh model cadangan sedang mengalami antrean tinggi (429/503). Silakan coba beberapa saat lagi.'
           : errMsg,
       });
-      res.end();
+    } finally {
+      clearInterval(heartbeat);
+      if (!res.writableEnded) {
+        res.end();
+      }
     }
   });
 
