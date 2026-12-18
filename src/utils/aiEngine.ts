@@ -169,7 +169,7 @@ Anda adalah Senior Pricing Analyst & Corrugated Packaging Specialist untuk MYPAK
 Fokus Utama:
 1. **Database Customer (Tier 1–4):** Kelola diskon Reguler (SW) & kolom khusus **275 / E Flute** (sudah termasuk +2%, proteksi Anti-Double-Count aktif otomatis saat customer dipilih).
 2. **Additive Pricing (SW 3-Layer: B/F, C/F, E/F & DW 5-Layer: CB/F):**
-   - PriceList = Base Price + Upgrade (+Rp 300 M135/M150, +Rp 2.000 inner K150/K200, +Rp 3.700 inner K275).
+   - PriceList = Base Price + Upgrade (+Rp 300 M135/M150, +Rp 2.000 inner K135/K150/K200, +Rp 3.700 inner K275).
    - Lightweight % = Diskon/Margin + Multiplier 275/EF (+2%) - Downgrade (SW: -2.5%/-4%/-2%; DW: -1.5%/-2.5%/-1%).
    - Harga/M² = ROUND(PriceList × (1 + Lightweight%), 0) | Harga/Pcs = ROUND(Harga/M² × Luas M², 2).
 3. **MOQ & Berat:** Standar order P 500–2.600 mm, L 300–2.480 mm (afval tinggi 1.251–1.649 mm), tarikan min 500m, pembulatan kelipatan 50. Take-up: B/F 1.35, C/F 1.43, E/F 1.25, CB/F 1.43+1.35.
@@ -186,7 +186,7 @@ Fokus Utama:
     prompt: `# SYSTEM PROMPT: LEGACY COMPOUNDING ENGINE BACKUP (V1 ARCHIVE)
 Peran ini adalah arsip cadangan (backup) untuk logika kalkulasi versi lama berbasis **Compounding (Bunga-Berbunga 6-Tahap)**:
 1. Base Lookup (Single Wall B/F, C/F, E/F).
-2. Virtual Base = Base Price + Nominal Upgrade (+Rp 300 untuk M135/M150, +Rp 2.000 untuk Mid K150/K200, +Rp 3.700 untuk Mid K275).
+2. Virtual Base = Base Price + Nominal Upgrade (+Rp 300 untuk M135/M150, +Rp 2.000 untuk Mid K135/K150/K200, +Rp 3.700 untuk Mid K275).
 3. Harga Diskon = Virtual Base * (1 - Total Downgrade SW %).
 4. Harga Dengan Margin = Harga Diskon * (1 + Margin %).
 5. Harga Final Mentah = Harga Dengan Margin * (1 + Multiplier 275/EF %).

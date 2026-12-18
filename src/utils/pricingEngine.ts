@@ -18,13 +18,14 @@ export type OuterLayerMaterial =
   | 'K200'
   | 'K275';
 
-// Strict Inner Layer Validation: JANGAN sediakan opsi K110, K125, K135 pada Mid (SW) atau Flute1/Mid/Flute2 (DW).
+// Strict Inner Layer Validation: JANGAN sediakan opsi K110, K125 pada Mid (SW) atau Flute1/Mid/Flute2 (DW).
 export type MidLayerMaterial =
   | 'M100'
   | 'M110'
   | 'M125'
   | 'M135'
   | 'M150'
+  | 'K135'
   | 'K150'
   | 'K200'
   | 'K275';
@@ -95,6 +96,7 @@ export const MID_LAYER_OPTIONS: Array<{
   { id: 'M125', name: 'M125', group: 'Medium', tag: 'Base' },
   { id: 'M135', name: 'M135', group: 'Medium', tag: '+300 · -2%/-1%' },
   { id: 'M150', name: 'M150', group: 'Medium', tag: '+300' },
+  { id: 'K135', name: 'K135', group: 'Kraft', tag: '+2.000 · -2%/-1%' },
   { id: 'K150', name: 'K150', group: 'Kraft', tag: '+2.000' },
   { id: 'K200', name: 'K200', group: 'Kraft', tag: '+2.000' },
   { id: 'K275', name: 'K275', group: 'Kraft', tag: '+3.700 · +2%' },
@@ -847,7 +849,7 @@ export function calculateCartonPricing(input: PricingInput): PricingCalculationR
     if (!isValidInner) {
       return emptyFailure(
         'INVALID_MID_LAYER',
-        `Kalkulasi Gagal: Material ${inner.val} tidak diizinkan pada posisi ${inner.pos} (Hanya K150, K200, K275 untuk Kraft dalam).`
+        `Kalkulasi Gagal: Material ${inner.val} tidak diizinkan pada posisi ${inner.pos} (Hanya K135, K150, K200, K275 untuk Kraft dalam).`
       );
     }
   }
@@ -944,13 +946,16 @@ export function calculateCartonPricing(input: PricingInput): PricingCalculationR
 
       // 2. Jika Inner Layer (Mid di SW, atau Flute1/Mid/Flute2 di DW) berjenis Kraft:
       if (item.isInner) {
-        if (item.val === 'K150' || item.val === 'K200') {
+        if (item.val === 'K135' || item.val === 'K150' || item.val === 'K200') {
           upgradeDetails.push({
             layerPosition: item.pos,
             originalMaterial: item.val,
             referenceMaterial: 'M125',
             amountRp: 2000,
-            reason: `Upgrade Inner Kraft pada ${item.pos} (${item.val})`,
+            reason:
+              item.val === 'K135'
+                ? `Upgrade Inner Kraft pada ${item.pos} (K135, turunan K150)`
+                : `Upgrade Inner Kraft pada ${item.pos} (${item.val})`,
           });
         } else if (item.val === 'K275') {
           upgradeDetails.push({

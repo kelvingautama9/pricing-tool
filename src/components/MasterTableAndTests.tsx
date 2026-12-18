@@ -364,7 +364,7 @@ export const MasterTableAndTests: React.FC<MasterTableAndTestsProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-neutral-600 dark:text-neutral-300">Inner K150 / K200</span>
+                    <span className="text-neutral-600 dark:text-neutral-300">Inner K135 / K150 / K200</span>
                     <span className="font-mono font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tabular-nums whitespace-nowrap">
                       +Rp 2.000 / layer
                     </span>

@@ -118,10 +118,9 @@ function normalizeMidMaterial(raw?: string, fallback: MidLayerMaterial = 'M125')
   if (!raw) return fallback;
   const cleaned = raw.toUpperCase().replace(/[^KM0-9]/g, '');
   if (VALID_MID_SET.has(cleaned)) return cleaned as MidLayerMaterial;
-  // Inner layer cannot be K110/K125/K135 -> normalize to M110/M125/M135
+  // Inner layer cannot be K100/K110/K125 -> normalize to M100/M110/M125
   if (cleaned === 'K125') return 'M125';
   if (cleaned === 'K110') return 'M110';
-  if (cleaned === 'K135') return 'M135';
   if (cleaned === 'K100') return 'M100';
   const numMatch = cleaned.match(/\d{3}/);
   if (numMatch) {

@@ -1106,7 +1106,7 @@ export default function App() {
                                   value={flute1Layer}
                                   options={MID_LAYER_OPTIONS}
                                   groups={['Medium', 'Kraft']}
-                                  warningNote="Inner Layer: Tanpa K110, K125, K135."
+                                  warningNote="Inner Layer: Tanpa K110, K125."
                                   isOpen={openLayerDropdown === 'flute1'}
                                   onOpenChange={(open) => setOpenLayerDropdown(open ? 'flute1' : null)}
                                   onChange={(val) => setFlute1Layer(val as MidLayerMaterial)}
@@ -1133,7 +1133,7 @@ export default function App() {
                             options={MID_LAYER_OPTIONS}
                             groups={['Medium', 'Kraft']}
                             align={flute === 'CB/F' ? 'center' : 'left'}
-                            warningNote="Inner Layer: Tanpa K110, K125, K135."
+                            warningNote="Inner Layer: Tanpa K110, K125."
                             isOpen={openLayerDropdown === 'mid'}
                             onOpenChange={(open) => setOpenLayerDropdown(open ? 'mid' : null)}
                             onChange={(val) => setMidLayer(val as MidLayerMaterial)}
@@ -1200,7 +1200,7 @@ export default function App() {
                                   options={MID_LAYER_OPTIONS}
                                   groups={['Medium', 'Kraft']}
                                   align="right"
-                                  warningNote="Inner Layer: Tanpa K110, K125, K135."
+                                  warningNote="Inner Layer: Tanpa K110, K125."
                                   isOpen={openLayerDropdown === 'flute2'}
                                   onOpenChange={(open) => setOpenLayerDropdown(open ? 'flute2' : null)}
                                   onChange={(val) => setFlute2Layer(val as MidLayerMaterial)}
