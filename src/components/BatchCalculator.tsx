@@ -31,6 +31,7 @@ import {
   GripVertical,
   ArrowUp,
   ArrowDown,
+  AlertTriangle,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -717,6 +718,7 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
     let countRpPerKg = 0;
 
     calculatedRows.forEach(({ item, result }) => {
+      if (!result.success) return;
       const qty = item.quantityPcs && item.quantityPcs > 0 ? item.quantityPcs : 0;
       if (qty > 0) {
         totalPcs += qty;
@@ -746,6 +748,11 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       avgRpPerKg: countRpPerKg > 0 ? Math.round(sumRpPerKg / countRpPerKg) : 0,
     };
   }, [calculatedRows]);
+
+  const invalidRows = useMemo(
+    () => calculatedRows.filter(({ result }) => !result.success),
+    [calculatedRows]
+  );
 
   // Handler: Add new row & focus its first editable cell immediately
   const handleAddRow = () => {
@@ -860,6 +867,16 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
           ? `${item.topLayer}/${item.flute1Layer || 'M125'}/${item.midLayer}/${item.flute2Layer || 'M125'}/${item.botLayer}`
           : `${item.topLayer}/${item.midLayer}/${item.botLayer}`;
 
+      if (!result.success) {
+        lines.push(
+          `${rowNumber}. *${item.name}* (${item.flute})`,
+          `   • Spek     : ${substance}`,
+          `   • Status   : ⚠️ ${result.errorMessage || 'Pricelist tidak ditemukan'}`,
+          `----------------------------------------`
+        );
+        return;
+      }
+
       const modSign = result.totalAdditiveModifierPercent > 0 ? '+' : '';
       const modText = `${modSign}${result.totalAdditiveModifierPercent}%`;
 
@@ -921,10 +938,12 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
         'Panjang (mm)': item.sheetLengthMm,
         'Lebar (mm)': item.sheetWidthMm,
         'Luas (M²)': result.areaPerSheetM2 ? Number(result.areaPerSheetM2.toFixed(5)) : 0,
-        'Lightweight (%)': `${result.totalAdditiveModifierPercent > 0 ? '+' : ''}${result.totalAdditiveModifierPercent}%`,
-        'Base Rp/M²': result.basePrice,
-        'Harga Bersih M²': result.hargaBersihPerM2,
-        'Harga/Pcs (Rp)': result.hargaPerSheetRp || 0,
+        'Lightweight (%)': result.success
+          ? `${result.totalAdditiveModifierPercent > 0 ? '+' : ''}${result.totalAdditiveModifierPercent}%`
+          : 'Pricelist tidak ditemukan',
+        'Base Rp/M²': result.success ? result.basePrice : 0,
+        'Harga Bersih M²': result.success ? result.hargaBersihPerM2 : 0,
+        'Harga/Pcs (Rp)': result.success ? result.hargaPerSheetRp || 0 : 0,
         'Berat/Pcs (kg)': result.weightResult?.beratPerPcsKg || 0,
         'Rp/Kg': result.weightResult?.rpPerKg || 0,
         'MOQ (pcs)': result.moqResult?.roundedMoq || 0,
@@ -1332,6 +1351,24 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
       {/* 3. ULTRA-WIDE EXCEL-STYLE DESKTOP SPREADSHEET TABLE       */}
       {/* Full arrow navigation + drag-and-drop column reordering   */}
       {/* ========================================================= */}
+      {/* Alert Banner when any row has invalid / missing pricelist (e.g. Substance 90 outside pricelist) */}
+      {invalidRows.length > 0 && (
+        <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-600/30 text-rose-800 dark:text-rose-200 space-y-1.5">
+          <div className="flex items-center gap-2 font-display font-bold text-xs text-rose-700 dark:text-rose-400">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>Pricelist Tidak Ditemukan ({invalidRows.length} baris)</span>
+          </div>
+          <div className="space-y-0.5 text-[11px] leading-snug">
+            {invalidRows.map(({ rowNumber, result }) => (
+              <div key={`inv-${rowNumber}`}>
+                <span className="font-mono font-semibold">Baris #{rowNumber}</span> —{' '}
+                <span>{result.errorMessage || 'Pricelist tidak ditemukan'}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="hidden md:block">
         <div className="rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 shadow-2xs overflow-hidden">
           <div className="overflow-x-auto custom-scrollbar">
@@ -1498,7 +1535,11 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                   return (
                     <tr
                       key={item.id}
-                      className="hover:bg-[#F8F7F5] dark:hover:bg-[#1A1816] transition-colors group"
+                      className={`transition-colors group ${
+                        !result.success
+                          ? 'bg-rose-500/6 hover:bg-rose-500/10'
+                          : 'hover:bg-[#F8F7F5] dark:hover:bg-[#1A1816]'
+                      }`}
                     >
                       {/* Row No (Hover morphs smoothly into animated delete trash button) */}
                       <td className="py-1 px-1 text-center text-neutral-400 border-r border-black/6 dark:border-white/6 font-bold text-[10px] w-[36px]">
@@ -1750,13 +1791,25 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                             return (
                               <td
                                 key={colKey}
-                                className={`py-1.5 px-2.5 text-right ${borderClass} bg-[#C65D3B]/8 dark:bg-[#C65D3B]/15 whitespace-nowrap`}
+                                title={!result.success ? result.errorMessage : undefined}
+                                className={`py-1.5 px-2.5 text-right ${borderClass} ${
+                                  !result.success
+                                    ? 'bg-rose-500/10 dark:bg-rose-500/15'
+                                    : 'bg-[#C65D3B]/8 dark:bg-[#C65D3B]/15'
+                                } whitespace-nowrap`}
                               >
-                                <span className="text-xs sm:text-[13px] font-extrabold text-[#C65D3B] tracking-tight">
-                                  {result.hargaPerSheetRp !== undefined
-                                    ? formatRupiah(result.hargaPerSheetRp)
-                                    : '-'}
-                                </span>
+                                {!result.success ? (
+                                  <span className="inline-flex items-center gap-1 text-[10.5px] font-sans font-bold text-rose-700 dark:text-rose-400">
+                                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                                    <span>Pricelist tidak ditemukan</span>
+                                  </span>
+                                ) : (
+                                  <span className="text-xs sm:text-[13px] font-extrabold text-[#C65D3B] tracking-tight">
+                                    {result.hargaPerSheetRp !== undefined
+                                      ? formatRupiah(result.hargaPerSheetRp)
+                                      : '-'}
+                                  </span>
+                                )}
                               </td>
                             );
 
@@ -1849,12 +1902,16 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                                 key={colKey}
                                 className={`py-1.5 px-2 text-center ${borderClass} whitespace-nowrap`}
                               >
-                                <span
-                                  className={`px-1 py-0.5 rounded-xs text-[11px] ${modColorClass}`}
-                                >
-                                  {modSign}
-                                  {result.totalAdditiveModifierPercent}%
-                                </span>
+                                {!result.success ? (
+                                  <span className="text-neutral-400">-</span>
+                                ) : (
+                                  <span
+                                    className={`px-1 py-0.5 rounded-xs text-[11px] ${modColorClass}`}
+                                  >
+                                    {modSign}
+                                    {result.totalAdditiveModifierPercent}%
+                                  </span>
+                                )}
                               </td>
                             );
 
@@ -1864,7 +1921,13 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
                                 key={colKey}
                                 className={`py-1.5 px-2 text-right ${borderClass} font-medium text-neutral-800 dark:text-neutral-200 whitespace-nowrap`}
                               >
-                                {formatRupiah(result.hargaBersihPerM2)}
+                                {!result.success ? (
+                                  <span className="text-rose-600 dark:text-rose-400 font-sans text-[10.5px] font-semibold">
+                                    Tidak ditemukan
+                                  </span>
+                                ) : (
+                                  formatRupiah(result.hargaBersihPerM2)
+                                )}
                               </td>
                             );
 
@@ -2211,56 +2274,68 @@ export const BatchCalculator: React.FC<BatchCalculatorProps> = ({
               )}
 
               {/* Merged Prominent Output Box (HARGA/PCS, MODIFIER, RP/KG, MOQ) */}
-              <div className="p-2.5 rounded-md bg-[#C65D3B]/10 dark:bg-[#C65D3B]/20 border border-[#C65D3B]/25 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-[10px] text-neutral-500 font-semibold block">
-                      Harga / Pcs
-                    </span>
-                    <span className="text-base sm:text-lg font-black font-mono text-[#C65D3B] tabular-nums">
-                      {result.hargaPerSheetRp !== undefined
-                        ? formatRupiah(result.hargaPerSheetRp)
-                        : '-'}
-                    </span>
+              {!result.success ? (
+                <div className="p-2.5 rounded-md bg-rose-500/10 border border-rose-600/30 space-y-1">
+                  <div className="flex items-center gap-1.5 text-rose-700 dark:text-rose-400 font-display font-bold text-xs">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Pricelist Tidak Ditemukan</span>
+                  </div>
+                  <p className="text-[11px] text-rose-900 dark:text-rose-200 leading-snug">
+                    {result.errorMessage || 'Kombinasi tidak terdaftar di database pricelist.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="p-2.5 rounded-md bg-[#C65D3B]/10 dark:bg-[#C65D3B]/20 border border-[#C65D3B]/25 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] text-neutral-500 font-semibold block">
+                        Harga / Pcs
+                      </span>
+                      <span className="text-base sm:text-lg font-black font-mono text-[#C65D3B] tabular-nums">
+                        {result.hargaPerSheetRp !== undefined
+                          ? formatRupiah(result.hargaPerSheetRp)
+                          : '-'}
+                      </span>
+                    </div>
+
+                    <div className="text-right">
+                      <span className="text-[10px] text-neutral-500 block">Lightweight:</span>
+                      <span className={`text-xs font-mono ${modColorClass}`}>
+                        {modSign}
+                        {result.totalAdditiveModifierPercent}%
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="text-right">
-                    <span className="text-[10px] text-neutral-500 block">Lightweight:</span>
-                    <span className={`text-xs font-mono ${modColorClass}`}>
-                      {modSign}
-                      {result.totalAdditiveModifierPercent}%
-                    </span>
+                  {/* Sub metrics grid */}
+                  <div className="grid grid-cols-3 gap-1 pt-1 border-t border-[#C65D3B]/20 text-[10.5px] font-mono tabular-nums">
+                    <div>
+                      <span className="text-neutral-500 text-[9.5px] block">Harga/M²:</span>
+                      <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                        {formatRupiah(result.hargaBersihPerM2)}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="text-neutral-500 text-[9.5px] block">Rp / Kg:</span>
+                      <span className="font-bold text-[#C65D3B]">
+                        {result.weightResult && result.weightResult.rpPerKg > 0
+                          ? `Rp ${result.weightResult.rpPerKg.toLocaleString('id-ID')}`
+                          : '-'}
+                      </span>
+                    </div>
+
+                    <div className="text-right">
+                      <span className="text-neutral-500 text-[9.5px] block">MOQ:</span>
+                      <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                        {result.moqResult?.roundedMoq
+                          ? result.moqResult.roundedMoq.toLocaleString('id-ID')
+                          : '-'}
+                      </span>
+                    </div>
                   </div>
                 </div>
-
-                {/* Sub metrics grid */}
-                <div className="grid grid-cols-3 gap-1 pt-1 border-t border-[#C65D3B]/20 text-[10.5px] font-mono tabular-nums">
-                  <div>
-                    <span className="text-neutral-500 text-[9.5px] block">Harga/M²:</span>
-                    <span className="font-semibold text-neutral-800 dark:text-neutral-200">
-                      {formatRupiah(result.hargaBersihPerM2)}
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="text-neutral-500 text-[9.5px] block">Rp / Kg:</span>
-                    <span className="font-bold text-[#C65D3B]">
-                      {result.weightResult && result.weightResult.rpPerKg > 0
-                        ? `Rp ${result.weightResult.rpPerKg.toLocaleString('id-ID')}`
-                        : '-'}
-                    </span>
-                  </div>
-
-                  <div className="text-right">
-                    <span className="text-neutral-500 text-[9.5px] block">MOQ:</span>
-                    <span className="font-semibold text-neutral-800 dark:text-neutral-200">
-                      {result.moqResult?.roundedMoq
-                        ? result.moqResult.roundedMoq.toLocaleString('id-ID')
-                        : '-'}
-                    </span>
-                  </div>
-                </div>
-              </div>
+              )}
 
               {/* Order Estimation (QTY, Total Berat, Total Harga) on mobile when active */}
               {orderEstimationMode && (() => {

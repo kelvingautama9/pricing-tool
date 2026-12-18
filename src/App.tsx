@@ -1289,28 +1289,13 @@ export default function App() {
                           <label className="text-xs font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] tracking-tight shrink-0">
                             Diskon / Margin (%)
                           </label>
-                          <span className="text-[10px] font-mono tabular-nums text-right truncate">
-                            {currentInput.marginPercent < 0 ? (
-                              <span className="text-red-700 dark:text-red-400 font-bold">
-                                Potongan Harga ({currentInput.marginPercent}%)
-                              </span>
-                            ) : currentInput.marginPercent > 0 ? (
-                              <span className="text-emerald-700 dark:text-emerald-400 font-bold">
-                                Mark-Up Harga (+{currentInput.marginPercent}%)
-                              </span>
-                            ) : (
-                              <span className="text-[#1C1B1A] dark:text-[#F2EFE9] font-bold">
-                                Harga Normal (0%)
-                              </span>
-                            )}
-                            {activeCustomer && customerMarginResolution
-                              ? ` · ${
-                                  customerMarginResolution.customerSpecial275EfOverrideActive
-                                    ? 'Acuan 275/EF Customer'
-                                    : 'Acuan SW Customer'
-                                }`
-                              : ''}
-                          </span>
+                          {activeCustomer && customerMarginResolution && (
+                            <span className="text-[10px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400 text-right truncate">
+                              {customerMarginResolution.customerSpecial275EfOverrideActive
+                                ? 'Acuan 275/EF Customer'
+                                : 'Acuan SW Customer'}
+                            </span>
+                          )}
                         </div>
 
                         {/* Aligned Row: [+/- Toggle] [Margin Input] [+] [Acuan Customer Search Popover] */}
@@ -1603,9 +1588,14 @@ export default function App() {
                       <div className="p-5 rounded-lg bg-rose-500/10 border border-rose-600/30 space-y-2.5">
                         <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400 font-display font-bold text-xs">
                           <AlertTriangle className="w-4 h-4 shrink-0" />
-                          <span>Kalkulasi Diblokir</span>
+                          <span>
+                            {calculationResult.errorCode === 'PRICELIST_90_NOT_FOUND' ||
+                            calculationResult.errorCode === 'MISSING_DB_MAPPING'
+                              ? 'Pricelist Tidak Ditemukan'
+                              : 'Kalkulasi Diblokir'}
+                          </span>
                         </div>
-                        <p className="text-xs text-rose-900 dark:text-rose-200">
+                        <p className="text-xs text-rose-900 dark:text-rose-200 leading-relaxed">
                           {calculationResult.errorMessage}
                         </p>
                       </div>

@@ -6,6 +6,7 @@
  */
 
 export type OuterLayerMaterial =
+  | 'M90'
   | 'M100'
   | 'M110'
   | 'M125'
@@ -20,6 +21,7 @@ export type OuterLayerMaterial =
 
 // Strict Inner Layer Validation: JANGAN sediakan opsi K110, K125 pada Mid (SW) atau Flute1/Mid/Flute2 (DW).
 export type MidLayerMaterial =
+  | 'M90'
   | 'M100'
   | 'M110'
   | 'M125'
@@ -41,7 +43,7 @@ export interface BasePriceRow {
   'B/F': number;
   'C/F': number;
   'CB/F': number | null; // M125/M125/M125 CB/F = Rp 6.593
-  'E/F': number;
+  'E/F': number | null;
 }
 
 /**
@@ -66,12 +68,30 @@ export const BASE_PRICE_TABLE: BasePriceRow[] = [
   { no: 15, substance: 'K275/M125/K275', 'B/F': 7951, 'C/F': 8050, 'CB/F': 10962, 'E/F': 8133 },
 ];
 
+/**
+ * 2B. MASTER DATA KHUSUS SUBSTANCE 90 (EXACT MATCH — TANPA DOWNGRADE / UPGRADE)
+ * Hanya tersedia untuk Single Wall B/F & C/F. Kombinasi di luar daftar ini ditolak ("Pricelist tidak ditemukan").
+ */
+export const SUBSTANCE_90_PRICE_TABLE: BasePriceRow[] = [
+  { no: 1, substance: 'M90/M90/M90', 'B/F': 3226, 'C/F': 3323, 'CB/F': null, 'E/F': null },
+  { no: 2, substance: 'K110/M90/M90', 'B/F': 3330, 'C/F': 3421, 'CB/F': null, 'E/F': null },
+  { no: 3, substance: 'K110/M90/K110', 'B/F': 3612, 'C/F': 3710, 'CB/F': null, 'E/F': null },
+  { no: 4, substance: 'K125/M90/M90', 'B/F': 3450, 'C/F': 3543, 'CB/F': null, 'E/F': null },
+  { no: 5, substance: 'K125/M90/K110', 'B/F': 3726, 'C/F': 3820, 'CB/F': null, 'E/F': null },
+  { no: 6, substance: 'K125/M90/K125', 'B/F': 3835, 'C/F': 3939, 'CB/F': null, 'E/F': null },
+  { no: 7, substance: 'K135/M90/M90', 'B/F': 3553, 'C/F': 3650, 'CB/F': null, 'E/F': null },
+  { no: 8, substance: 'K135/M90/K110', 'B/F': 3728, 'C/F': 3822, 'CB/F': null, 'E/F': null },
+  { no: 9, substance: 'K135/M90/K125', 'B/F': 3835, 'C/F': 3937, 'CB/F': null, 'E/F': null },
+  { no: 10, substance: 'K135/M90/K135', 'B/F': 3914, 'C/F': 4011, 'CB/F': null, 'E/F': null },
+];
+
 export const OUTER_LAYER_OPTIONS: Array<{
   id: OuterLayerMaterial;
   name: string;
   group: 'Medium' | 'Kraft';
   tag: string;
 }> = [
+  { id: 'M90', name: 'M90', group: 'Medium', tag: 'Pricelist 90' },
   { id: 'M100', name: 'M100', group: 'Medium', tag: '-4% / -2.5%' },
   { id: 'M110', name: 'M110', group: 'Medium', tag: '-2.5% / -1.5%' },
   { id: 'M125', name: 'M125', group: 'Medium', tag: 'Base' },
@@ -91,6 +111,7 @@ export const MID_LAYER_OPTIONS: Array<{
   group: 'Medium' | 'Kraft';
   tag: string;
 }> = [
+  { id: 'M90', name: 'M90', group: 'Medium', tag: 'Pricelist 90' },
   { id: 'M100', name: 'M100', group: 'Medium', tag: '-4% / -2.5%' },
   { id: 'M110', name: 'M110', group: 'Medium', tag: '-2.5% / -1.5%' },
   { id: 'M125', name: 'M125', group: 'Medium', tag: 'Base' },
@@ -181,8 +202,14 @@ export interface MultiplierDetail {
 
 export interface PricingCalculationResult {
   success: boolean;
-  errorCode?: 'FREE_TEXT_INVALID' | 'DOUBLE_WALL_TRAP' | 'MISSING_DB_MAPPING' | 'INVALID_MID_LAYER';
+  errorCode?:
+    | 'FREE_TEXT_INVALID'
+    | 'DOUBLE_WALL_TRAP'
+    | 'MISSING_DB_MAPPING'
+    | 'INVALID_MID_LAYER'
+    | 'PRICELIST_90_NOT_FOUND';
   errorMessage?: string;
+  isSubstance90Pricelist?: boolean;
   input: PricingInput;
   isDoubleWall: boolean;
   inputSubstanceString: string;
@@ -855,6 +882,139 @@ export function calculateCartonPricing(input: PricingInput): PricingCalculationR
   }
 
   try {
+    // =========================================================================
+    // JALUR KHUSUS: SUBSTANCE 90 (EXACT MATCH DATABASE PRICELIST — TANPA DOWNGRADE)
+    // =========================================================================
+    const hasSubstance90 = isDoubleWall
+      ? [topLayer, flute1Layer, midLayer, flute2Layer, botLayer].includes('M90')
+      : [topLayer, midLayer, botLayer].includes('M90');
+
+    if (hasSubstance90) {
+      if (isDoubleWall || (flute !== 'B/F' && flute !== 'C/F')) {
+        return emptyFailure(
+          'PRICELIST_90_NOT_FOUND',
+          `Pricelist tidak ditemukan: Kombinasi ${inputSubstanceString} (${flute}) tidak tersedia. Pricelist Substance 90 hanya berlaku untuk Single Wall B/F dan C/F sesuai daftar pricelist.`
+        );
+      }
+
+      const exactBeforeSwap = `${topLayer}/${midLayer}/${botLayer}`;
+      let matched90Row = SUBSTANCE_90_PRICE_TABLE.find((r) => r.substance === exactBeforeSwap);
+      let refSubstance90 = exactBeforeSwap;
+      let autoSwapped90 = false;
+
+      if (!matched90Row) {
+        const swapped90 = `${botLayer}/${midLayer}/${topLayer}`;
+        const swappedRow90 = SUBSTANCE_90_PRICE_TABLE.find((r) => r.substance === swapped90);
+        if (swappedRow90) {
+          matched90Row = swappedRow90;
+          refSubstance90 = swapped90;
+          autoSwapped90 = true;
+          appliedRulesLog.push(
+            `Pricelist Substance 90 (Auto-Swap): Kombinasi ${exactBeforeSwap} dicocokkan dengan ${swapped90}.`
+          );
+        }
+      }
+
+      const rawPrice90 = matched90Row ? matched90Row[flute] : null;
+      if (!matched90Row || rawPrice90 === null || rawPrice90 === undefined) {
+        return emptyFailure(
+          'PRICELIST_90_NOT_FOUND',
+          `Pricelist tidak ditemukan: Kombinasi ${inputSubstanceString} (${flute}) tidak terdaftar di database Pricelist Substance 90.`
+        );
+      }
+
+      appliedRulesLog.push(
+        `Pricelist Substance 90 (Exact Match): Menggunakan harga langsung tabel Substance 90 #${matched90Row.no} (${refSubstance90} · ${flute}) = Rp ${rawPrice90.toLocaleString('id-ID')}/M² tanpa perhitungan downgrade.`
+      );
+
+      const basePrice90 = rawPrice90;
+      const virtualBase90 = basePrice90;
+      const safeMarginPercent90 = Number.isFinite(marginPercent) ? marginPercent : 0;
+      const marginDecimal90 = Number((safeMarginPercent90 / 100).toFixed(6));
+      const marginNominalRp90 = virtualBase90 * marginDecimal90;
+
+      // Tanpa upgrade nominal, tanpa downgrade (0%), tanpa multiplier 275/EF (hanya B/F & C/F)
+      const totalAdditiveModifierPercent90 = Number(safeMarginPercent90.toFixed(4));
+      const totalAdditiveModifierDecimal90 = Number(
+        (totalAdditiveModifierPercent90 / 100).toFixed(6)
+      );
+      const totalAdditiveNominalRp90 = virtualBase90 * totalAdditiveModifierDecimal90;
+
+      const hargaFinalMentah90 = virtualBase90 * (1 + totalAdditiveModifierDecimal90);
+      const hargaBersihPerM290 = roundHalfUp(hargaFinalMentah90, 0);
+
+      let areaPerSheetM290: number | undefined;
+      let hargaPerSheetRp90: number | undefined;
+      let totalOrderRp90: number | undefined;
+      let moqResult90: MoqCalculationResult | undefined;
+
+      if (
+        input.sheetLengthMm &&
+        input.sheetWidthMm &&
+        input.sheetLengthMm > 0 &&
+        input.sheetWidthMm > 0
+      ) {
+        areaPerSheetM290 = (input.sheetLengthMm * input.sheetWidthMm) / 1_000_000;
+        hargaPerSheetRp90 = roundHalfUp(hargaBersihPerM290 * areaPerSheetM290, 2);
+        moqResult90 = calculateMOQ(input.sheetLengthMm, input.sheetWidthMm);
+        if (input.quantityPcs && input.quantityPcs > 0) {
+          totalOrderRp90 = roundHalfUp(hargaPerSheetRp90 * input.quantityPcs, 2);
+        }
+      }
+
+      const weightResult90 = calculateWeight(
+        input,
+        hargaBersihPerM290,
+        hargaPerSheetRp90,
+        areaPerSheetM290,
+        moqResult90?.roundedMoq
+      );
+
+      return {
+        success: true,
+        isSubstance90Pricelist: true,
+        input: {
+          ...input,
+          flute1Layer: undefined,
+          flute2Layer: undefined,
+        },
+        isDoubleWall: false,
+        inputSubstanceString,
+        mappedSubstanceBeforeSwap: exactBeforeSwap,
+        mappedReferenceSubstance: refSubstance90,
+        autoSwapped: autoSwapped90,
+        appliedRulesLog,
+        basePrice: basePrice90,
+        baseRowNo: matched90Row.no,
+        upgradeDetails: [],
+        totalNominalUpgrade: 0,
+        virtualBase: virtualBase90,
+        downgradeDetails: [],
+        totalDowngradePercent: 0,
+        totalDowngradeDecimal: 0,
+        discountNominalRp: 0,
+        hargaDiskon: virtualBase90,
+        marginPercent: safeMarginPercent90,
+        marginDecimal: marginDecimal90,
+        marginNominalRp: marginNominalRp90,
+        hargaDenganMargin: virtualBase90 + marginNominalRp90,
+        multiplierDetails: [],
+        totalMultiplierPercent: 0,
+        totalMultiplierDecimal: 0,
+        multiplierNominalRp: 0,
+        totalAdditiveModifierPercent: totalAdditiveModifierPercent90,
+        totalAdditiveModifierDecimal: totalAdditiveModifierDecimal90,
+        totalAdditiveNominalRp: totalAdditiveNominalRp90,
+        hargaFinalMentah: hargaFinalMentah90,
+        hargaBersihPerM2: hargaBersihPerM290,
+        areaPerSheetM2: areaPerSheetM290,
+        hargaPerSheetRp: hargaPerSheetRp90,
+        totalOrderRp: totalOrderRp90,
+        moqResult: moqResult90,
+        weightResult: weightResult90,
+      };
+    }
+
     // =========================================================================
     // TAHAP 1: UI INPUT & BASE LOOKUP MAPPING (Mapping Rules 1 - 6)
     // =========================================================================

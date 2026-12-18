@@ -1,5 +1,6 @@
 import {
   BASE_PRICE_TABLE,
+  SUBSTANCE_90_PRICE_TABLE,
   CustomerDiscountItem,
   FluteType,
   MidLayerMaterial,
@@ -274,7 +275,7 @@ export function extractSpecsFromText(
 
   // 1. Check 5-Layer Double Wall specs first: Top/Flute1/Mid/Flute2/Bot
   const regex5 =
-    /\b([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\b/g;
+    /\b([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\b/g;
   let m5: RegExpExecArray | null;
   while ((m5 = regex5.exec(text)) !== null) {
     const top = m5[1].toUpperCase() as OuterLayerMaterial;
@@ -332,7 +333,7 @@ export function extractSpecsFromText(
 
   // 2. Check 3-Layer Single Wall specs: Top/Mid/Bot (skip substrings of 5-layer matches)
   const stripped5 = text.replace(regex5, ' ');
-  const regex3 = /\b([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\b/g;
+  const regex3 = /\b([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\b/g;
   const swFlute: FluteType = detectedFlute === 'CB/F' ? 'B/F' : detectedFlute;
 
   let m3: RegExpExecArray | null;
@@ -465,7 +466,7 @@ export function classifyQueryIntent(
 
   // Direct pricing, substance, flute, dimension, MOQ, weight, or calculator intent
   if (
-    /\b([mk]\d{3}|b\/?f|c\/?f|e\/?f|cb\/?f|b-flute|c-flute|e-flute|single\s*wall|double\s*wall|flute|harga|price|pricelist|kalkulator|spek|spec|substance|downgrade|upgrade|lightweight|modifier|margin|diskon|disc|moq|tonase|berat|gramatur|gsm|pcs|sheet|karton|box|penawaran|quotation|whatsapp|\bwa\b|hitung|ukuran|dimensi|lebar|panjang|afval|deckle|out\b|m2|m²|rp\/kg|rupiah|acuan|master\s+tabel|aktif|saat\s+ini|rekomendasi|hemat)\b/i.test(
+    /\b([mk]\d{2,3}|b\/?f|c\/?f|e\/?f|cb\/?f|b-flute|c-flute|e-flute|single\s*wall|double\s*wall|flute|harga|price|pricelist|kalkulator|spek|spec|substance|downgrade|upgrade|lightweight|modifier|margin|diskon|disc|moq|tonase|berat|gramatur|gsm|pcs|sheet|karton|box|penawaran|quotation|whatsapp|\bwa\b|hitung|ukuran|dimensi|lebar|panjang|afval|deckle|out\b|m2|m²|rp\/kg|rupiah|acuan|master\s+tabel|aktif|saat\s+ini|rekomendasi|hemat)\b/i.test(
       q
     ) ||
     /\b\d{3,4}\s*[x×*]\s*\d{3,4}\b/i.test(q) ||
@@ -628,7 +629,7 @@ export function buildSmartRagAndPreCalcContext(
   const mentionedSpecs: PreCalcSpecItem[] = [];
 
   const regex5 =
-    /\b([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\b/g;
+    /\b([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\b/g;
   let m5: RegExpExecArray | null;
   while ((m5 = regex5.exec(q)) !== null) {
     const top = m5[1].toUpperCase() as OuterLayerMaterial;
@@ -648,7 +649,7 @@ export function buildSmartRagAndPreCalcContext(
   }
 
   const strippedQ = q.replace(regex5, ' ');
-  const regex3 = /\b([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\s*\/\s*([MKmk]\d{3})\b/g;
+  const regex3 = /\b([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\s*\/\s*([MKmk]\d{2,3})\b/g;
   let m3: RegExpExecArray | null;
   while ((m3 = regex3.exec(strippedQ)) !== null) {
     const top = m3[1].toUpperCase() as OuterLayerMaterial;
@@ -816,13 +817,15 @@ export function buildSmartRagAndPreCalcContext(
       .join('; ')}`;
   }
 
-  // Only dump the 15-row master table if user explicitly asks about acuan / master table / daftar harga dasar
-  const asksMasterTable = /\b(tabel\s+master|harga\s+dasar|15\s+acuan|daftar\s+acuan|semua\s+acuan|acuan\s+harga)\b/i.test(
+  // Only dump the master tables if user explicitly asks about acuan / master table / pricelist / substance 90
+  const asksMasterTable = /\b(tabel\s+master|harga\s+dasar|15\s+acuan|daftar\s+acuan|semua\s+acuan|acuan\s+harga|m90|substance\s*90|pricelist\s*90)\b/i.test(
     qLower
   );
   const masterTableSection = asksMasterTable
     ? `\n[TABEL MASTER 15 ACUAN (Rp/M²)]\n${BASE_PRICE_TABLE.map(
-        (r) => `${r.no}.${r.substance}(BF:${r['B/F']},CF:${r['C/F']},EF:${r['E/F']},CBF:${r['CB/F'] ?? '-'})`
+        (r) => `${r.no}.${r.substance}(BF:${r['B/F']},CF:${r['C/F']},EF:${r['E/F'] ?? '-'},CBF:${r['CB/F'] ?? '-'})`
+      ).join('; ')}\n[TABEL PRICELIST SUBSTANCE 90 — EXACT MATCH TANPA DOWNGRADE (Rp/M²)]\n${SUBSTANCE_90_PRICE_TABLE.map(
+        (r) => `${r.no}.${r.substance}(BF:${r['B/F']},CF:${r['C/F']})`
       ).join('; ')}`
     : '';
 

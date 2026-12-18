@@ -86,8 +86,8 @@ function normalizeOuterMaterial(raw?: string, fallback: OuterLayerMaterial = 'K1
   if (!raw) return fallback;
   const cleaned = raw.toUpperCase().replace(/[^KM0-9]/g, '');
   if (VALID_OUTER_SET.has(cleaned)) return cleaned as OuterLayerMaterial;
-  // Handle bare numbers like "150", "125", "200", "275"
-  const numMatch = cleaned.match(/\d{3}/);
+  // Handle bare numbers like "90", "150", "125", "200", "275"
+  const numMatch = cleaned.match(/\d{2,3}/);
   if (numMatch) {
     const gsm = numMatch[0];
     const asKraft = `K${gsm}`;
@@ -109,7 +109,8 @@ function normalizeOuterMaterial(raw?: string, fallback: OuterLayerMaterial = 'K1
     if (n >= 130) return 'M135';
     if (n >= 118) return 'M125';
     if (n >= 105) return 'M110';
-    return 'M100';
+    if (n >= 95) return 'M100';
+    return 'M90';
   }
   return fallback;
 }
@@ -118,11 +119,12 @@ function normalizeMidMaterial(raw?: string, fallback: MidLayerMaterial = 'M125')
   if (!raw) return fallback;
   const cleaned = raw.toUpperCase().replace(/[^KM0-9]/g, '');
   if (VALID_MID_SET.has(cleaned)) return cleaned as MidLayerMaterial;
-  // Inner layer cannot be K100/K110/K125 -> normalize to M100/M110/M125
+  // Inner layer cannot be K90/K100/K110/K125 -> normalize to M90/M100/M110/M125
   if (cleaned === 'K125') return 'M125';
   if (cleaned === 'K110') return 'M110';
   if (cleaned === 'K100') return 'M100';
-  const numMatch = cleaned.match(/\d{3}/);
+  if (cleaned === 'K90') return 'M90';
+  const numMatch = cleaned.match(/\d{2,3}/);
   if (numMatch) {
     const gsm = numMatch[0];
     const asMed = `M${gsm}`;
@@ -149,16 +151,16 @@ function normalizeFlute(raw?: string, rawSpecText?: string, defaultFlute: FluteT
  */
 function parseLayersFromRawSpec(rawSpecText: string): string[] {
   if (!rawSpecText) return [];
-  // Expand M125x3 -> M125/M125/M125
+  // Expand M125x3 or M90x3 -> M90/M90/M90
   const expanded = rawSpecText.replace(
-    /([KMkm]?\d{3})\s*[x×*]\s*(\d)/g,
+    /([KMkm]?\d{2,3})\s*[x×*]\s*(\d)/g,
     (_, code: string, countStr: string) => {
       const cnt = Math.min(5, Math.max(1, parseInt(countStr, 10) || 1));
       return Array(cnt).fill(code).join('/');
     }
   );
   const slashMatch = expanded.match(
-    /([KMkm]?\d{3}(?:\s*[/\-]\s*[KMkm]?\d{3}){2,4})/
+    /([KMkm]?\d{2,3}(?:\s*[/\-]\s*[KMkm]?\d{2,3}){2,4})/
   );
   if (!slashMatch) return [];
   return slashMatch[1]

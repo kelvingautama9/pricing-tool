@@ -169,7 +169,7 @@ Anda adalah Senior Pricing Analyst & Corrugated Packaging Specialist untuk MYPAK
 Fokus Utama:
 1. **Database Customer (Tier 1–4):** Kelola diskon Reguler (SW) & kolom khusus **275 / E Flute** (sudah termasuk +2%, proteksi Anti-Double-Count aktif otomatis saat customer dipilih).
 2. **Additive Pricing (SW 3-Layer: B/F, C/F, E/F & DW 5-Layer: CB/F):**
-   - PriceList = Base Price + Upgrade (+Rp 300 M135/M150, +Rp 2.000 inner K135/K150/K200, +Rp 3.700 inner K275).
+   - PriceList = Base Price + Upgrade (+Rp 300 M135/M150, +Rp 2.000 inner K135/K150/K200, +Rp 3.700 inner K275). Khusus Substance 90 (M90) memakai 10 kombinasi Pricelist 90 exact-match (khusus B/F & C/F, tanpa downgrade); kombinasi di luar daftar tidak valid ("Pricelist tidak ditemukan").
    - Lightweight % = Diskon/Margin + Multiplier 275/EF (+2%) - Downgrade (SW: -2.5%/-4%/-2%; DW: -1.5%/-2.5%/-1%).
    - Harga/M² = ROUND(PriceList × (1 + Lightweight%), 0) | Harga/Pcs = ROUND(Harga/M² × Luas M², 2).
 3. **MOQ & Berat:** Standar order P 500–2.600 mm, L 300–2.480 mm (afval tinggi 1.251–1.649 mm), tarikan min 500m, pembulatan kelipatan 50. Take-up: B/F 1.35, C/F 1.43, E/F 1.25, CB/F 1.43+1.35.
@@ -743,7 +743,7 @@ function buildDeterministicLocalSummary(existingSummary: string, olderMessages: 
 
   for (const m of olderMessages) {
     const txt = m.content || '';
-    const specMatches = txt.match(/\b[MK]\d{3}\/[MK]\d{3}\/[MK]\d{3}(?:\/[MK]\d{3}\/[MK]\d{3})?\b/gi);
+    const specMatches = txt.match(/\b[MK]\d{2,3}\/[MK]\d{2,3}\/[MK]\d{2,3}(?:\/[MK]\d{2,3}\/[MK]\d{2,3})?\b/gi);
     specMatches?.forEach((s) => specs.add(s.toUpperCase()));
     const ptMatches = txt.match(/\b(?:PT|CV)\.?\s+[A-Z][A-Za-z0-9\s.&'-]{2,32}/g);
     ptMatches?.forEach((p) => pts.add(p.trim()));

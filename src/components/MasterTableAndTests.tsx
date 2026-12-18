@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   BASE_PRICE_TABLE,
+  SUBSTANCE_90_PRICE_TABLE,
   VALIDATED_TEST_CASES,
   calculateCartonPricing,
   formatRupiah,
@@ -282,7 +283,13 @@ export const MasterTableAndTests: React.FC<MasterTableAndTestsProps> = ({
                         )}
                       </td>
                       <td className="py-1.5 sm:py-2 px-2 sm:px-3 text-right whitespace-nowrap">
-                        {formatRupiah(row['E/F'])}
+                        {row['E/F'] !== null ? (
+                          formatRupiah(row['E/F'])
+                        ) : (
+                          <span className="text-neutral-400 dark:text-neutral-500 text-[9.5px] sm:text-[10px]">
+                            —
+                          </span>
+                        )}
                       </td>
                       <td className="py-1.5 sm:py-2 px-2 sm:px-3 text-right font-sans whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
@@ -337,6 +344,153 @@ export const MasterTableAndTests: React.FC<MasterTableAndTestsProps> = ({
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+
+        {/* Tabel Pricelist Khusus Substance 90 (M²) */}
+        <div className="space-y-2.5 pt-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 pb-2 border-b border-black/8 dark:border-white/10">
+            <div>
+              <h3 className="text-xs sm:text-sm font-display font-bold tracking-tight text-[#1C1B1A] dark:text-[#F2EFE9]">
+                Tabel Pricelist Substance 90 (M²)
+              </h3>
+              <p className="text-[10px] sm:text-xs text-neutral-400 dark:text-neutral-500 mt-0.5 leading-snug">
+                Kombinasi eksak tanpa downgrade · Khusus B/F &amp; C/F
+              </p>
+            </div>
+            <div className="text-[9.5px] sm:text-xs font-mono text-neutral-500 dark:text-neutral-400 tabular-nums shrink-0">
+              10 Kombinasi Substance 90 · Harga belum termasuk PPN
+            </div>
+          </div>
+
+          <div
+            className="rounded-lg bg-[#FFFFFF] dark:bg-[#161311] border border-black/8 dark:border-white/10 overflow-hidden shadow-2xs"
+            style={{ overscrollBehaviorY: 'auto' }}
+          >
+            <div
+              className="overflow-x-auto custom-scrollbar"
+              style={{
+                overscrollBehaviorY: 'auto',
+                overscrollBehaviorX: 'contain',
+                WebkitOverflowScrolling: 'touch',
+                touchAction: 'pan-y pan-x',
+              }}
+            >
+              <table className="w-full text-left border-collapse text-[10.5px] sm:text-xs min-w-[520px]">
+                <thead>
+                  <tr className="bg-[#F3F1ED] dark:bg-[#22201E] border-b border-black/8 dark:border-white/10 text-[9.5px] sm:text-[11px] font-display font-bold uppercase tracking-wider text-neutral-600 dark:text-neutral-300">
+                    <th className="py-2 sm:py-2.5 px-2 text-center w-8 sm:w-10">No</th>
+                    <th className="py-2 sm:py-2.5 px-2 sm:px-3 whitespace-nowrap">
+                      Substance 90
+                    </th>
+                    <th className="py-2 sm:py-2.5 px-2 sm:px-3 text-right whitespace-nowrap">
+                      B/F
+                    </th>
+                    <th className="py-2 sm:py-2.5 px-2 sm:px-3 text-right whitespace-nowrap">
+                      C/F
+                    </th>
+                    <th className="py-2 sm:py-2.5 px-2 sm:px-3 text-right whitespace-nowrap">
+                      CB/F
+                    </th>
+                    <th className="py-2 sm:py-2.5 px-2 sm:px-3 text-right whitespace-nowrap">
+                      E/F
+                    </th>
+                    <th className="py-2 sm:py-2.5 px-2 sm:px-3 text-right whitespace-nowrap">
+                      Aksi
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black/6 dark:divide-white/8 font-mono tabular-nums text-[10px] sm:text-xs">
+                  {SUBSTANCE_90_PRICE_TABLE.map((row) => {
+                    const isHighlighted = currentReferenceSubstance === row.substance;
+                    const [top, mid, bot] = row.substance.split('/') as [
+                      OuterLayerMaterial,
+                      MidLayerMaterial,
+                      OuterLayerMaterial
+                    ];
+
+                    return (
+                      <tr
+                        key={`s90-${row.no}`}
+                        className={`transition-colors ${
+                          isHighlighted
+                            ? 'bg-[#C65D3B]/10 font-semibold'
+                            : 'hover:bg-black/3 dark:hover:bg-white/3'
+                        }`}
+                      >
+                        <td className="py-1.5 sm:py-2 px-2 text-center text-neutral-400 text-[9.5px] sm:text-[11px]">
+                          {row.no}
+                        </td>
+                        <td className="py-1.5 sm:py-2 px-2 sm:px-3 font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] whitespace-nowrap">
+                          <span>{row.substance}</span>
+                          {isHighlighted && (
+                            <span className="ml-1.5 font-sans text-[8.5px] sm:text-[9.5px] text-[#C65D3B] px-1 py-0.5 rounded-xs bg-[#C65D3B]/12 font-medium">
+                              Aktif
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-1.5 sm:py-2 px-2 sm:px-3 text-right whitespace-nowrap">
+                          {formatRupiah(row['B/F'])}
+                        </td>
+                        <td className="py-1.5 sm:py-2 px-2 sm:px-3 text-right whitespace-nowrap">
+                          {formatRupiah(row['C/F'])}
+                        </td>
+                        <td className="py-1.5 sm:py-2 px-2 sm:px-3 text-right whitespace-nowrap text-neutral-400 dark:text-neutral-500">
+                          —
+                        </td>
+                        <td className="py-1.5 sm:py-2 px-2 sm:px-3 text-right whitespace-nowrap text-neutral-400 dark:text-neutral-500">
+                          —
+                        </td>
+                        <td className="py-1.5 sm:py-2 px-2 sm:px-3 text-right font-sans whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onLoadPresetInput(
+                                  {
+                                    topLayer: top,
+                                    midLayer: mid,
+                                    botLayer: bot,
+                                    flute: 'B/F',
+                                    marginPercent: 0,
+                                    sheetLengthMm: 1000,
+                                    sheetWidthMm: 1000,
+                                  },
+                                  `Pricelist 90 #${row.no} B/F (${row.substance})`
+                                )
+                              }
+                              className="px-1.5 py-0.5 sm:px-2 sm:py-1 rounded bg-[#F3F1ED] dark:bg-[#22201E] hover:bg-[#C65D3B] hover:text-white text-[9px] sm:text-[10.5px] font-medium transition-colors duration-150 cursor-pointer"
+                            >
+                              B/F
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onLoadPresetInput(
+                                  {
+                                    topLayer: top,
+                                    midLayer: mid,
+                                    botLayer: bot,
+                                    flute: 'C/F',
+                                    marginPercent: 0,
+                                    sheetLengthMm: 1000,
+                                    sheetWidthMm: 1000,
+                                  },
+                                  `Pricelist 90 #${row.no} C/F (${row.substance})`
+                                )
+                              }
+                              className="px-1.5 py-0.5 sm:px-2 sm:py-1 rounded bg-[#F3F1ED] dark:bg-[#22201E] hover:bg-[#C65D3B] hover:text-white text-[9px] sm:text-[10.5px] font-medium transition-colors duration-150 cursor-pointer"
+                            >
+                              C/F
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
 

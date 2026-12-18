@@ -198,7 +198,7 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
         <div className="grid grid-cols-2 gap-1.5 text-[10.5px] font-mono pt-1 border-t border-black/4 dark:border-white/6 text-neutral-600 dark:text-neutral-400">
           <div className="p-1.5 rounded-xs bg-white dark:bg-[#141210] border border-black/4 dark:border-white/6 min-w-0">
             <span className="text-neutral-400 block text-[9px] uppercase tracking-wide truncate">
-              Acuan
+              {result.isSubstance90Pricelist ? 'Pricelist 90 (Exact)' : 'Acuan'}
             </span>
             <span className="font-semibold text-[#1C1B1A] dark:text-[#F2EFE9] block truncate mt-0.5">
               {result.mappedReferenceSubstance}
@@ -349,7 +349,11 @@ export const BreakdownTypewriter: React.FC<BreakdownTypewriterProps> = ({
               {result.totalDowngradePercent > 0 ? `−${result.totalDowngradePercent}%` : '0%'}
             </span>
             <span className="block text-[8.5px] text-neutral-400 truncate mt-0.5 font-sans">
-              {result.totalDowngradePercent > 0 ? 'Potongan' : 'Nol'}
+              {result.isSubstance90Pricelist
+                ? 'Tanpa Downgrade'
+                : result.totalDowngradePercent > 0
+                ? 'Potongan'
+                : 'Nol'}
             </span>
           </div>
         </div>
